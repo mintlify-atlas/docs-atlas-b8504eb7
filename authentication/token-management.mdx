@@ -1,0 +1,645 @@
+---
+title: Token Management
+description: JWT token management, storage, validation, and revocation
+---
+
+Ash Coffee uses JWT (JSON Web Tokens) for authentication, with all tokens stored in the database for tracking, validation, and revocation capabilities.
+
+## Token Architecture
+
+The token system is built on two key components:
+
+1. **Token Resource** (`lib/ash_coffee/accounts/token.ex:1`) - Stores and manages tokens in the database
+2. **Token Configuration** (`lib/ash_coffee/accounts/user.ex:26-32`) - Defines token behavior and requirements
+
+## Token Configuration
+
+Tokens are configured in the User resource:
+
+```elixir
+tokens do
+  enabled? true
+  token_resource AshCoffee.Accounts.Token
+  signing_secret AshCoffee.Secrets
+  store_all_tokens? true
+  require_token_presence_for_authentication? true
+end
+```
+
+### Configuration Options
+
+<ParamField path="enabled?" type="boolean" default="true" required>
+  Enables token-based authentication
+</ParamField>
+
+<ParamField path="token_resource" type="module" required>
+  The Ash resource used to store tokens (`AshCoffee.Accounts.Token`)
+</ParamField>
+
+<ParamField path="signing_secret" type="module" required>
+  Module providing the JWT signing secret (`AshCoffee.Secrets`)
+</ParamField>
+
+<ParamField path="store_all_tokens?" type="boolean" default="true">
+  When true, all generated tokens are persisted to the database
+</ParamField>
+
+<ParamField path="require_token_presence_for_authentication?" type="boolean" default="true">
+  When true, tokens must exist in the database to be valid (enables revocation)
+</ParamField>
+
+<Info>
+  Storing all tokens and requiring their presence enables immediate token revocation - critical for security features like "log out everywhere" and forced re-authentication.
+</Info>
+
+## Token Resource
+
+The Token resource defines the database schema for storing tokens:
+
+### Attributes
+
+<ResponseField name="jti" type="string" required>
+  JWT ID - unique identifier for the token (primary key, sensitive)
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  User identifier from the JWT subject claim (typically user ID)
+</ResponseField>
+
+<ResponseField name="expires_at" type="utc_datetime" required>
+  Timestamp when the token expires
+</ResponseField>
+
+<ResponseField name="purpose" type="string" required>
+  Token purpose/type (e.g., "user", "reset", "confirm", "magic_link")
+</ResponseField>
+
+<ResponseField name="extra_data" type="map">
+  Additional metadata (e.g., IP address, user agent, device info)
+</ResponseField>
+
+<ResponseField name="created_at" type="utc_datetime">
+  Timestamp when token was created
+</ResponseField>
+
+<ResponseField name="updated_at" type="utc_datetime">
+  Timestamp when token was last updated
+</ResponseField>
+
+### Token Resource Schema
+
+```elixir
+attributes do
+  attribute :jti, :string do
+    primary_key? true
+    public? true
+    allow_nil? false
+    sensitive? true
+  end
+
+  attribute :subject, :string do
+    allow_nil? false
+    public? true
+  end
+
+  attribute :expires_at, :utc_datetime do
+    allow_nil? false
+    public? true
+  end
+
+  attribute :purpose, :string do
+    allow_nil? false
+    public? true
+  end
+
+  attribute :extra_data, :map do
+    public? true
+  end
+
+  create_timestamp :created_at
+  update_timestamp :updated_at
+end
+```
+
+## Token Actions
+
+The Token resource provides comprehensive actions for token management:
+
+### Store Token
+
+Store a new token in the database (`lib/ash_coffee/accounts/token.ex:57-62`):
+
+```elixir
+create :store_token do
+  description "Stores a token used for the provided purpose."
+  accept [:extra_data, :purpose]
+  argument :token, :string, allow_nil?: false, sensitive?: true
+  change AshAuthentication.TokenResource.StoreTokenChange
+end
+```
+
+#### Example: Storing a Token
+
+```elixir
+# Store a token
+AshCoffee.Accounts.Token
+|> Ash.ActionInput.for_action(
+  :store_token,
+  %{
+    token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    purpose: "user",
+    extra_data: %{
+      ip_address: "192.168.1.1",
+      user_agent: "Mozilla/5.0..."
+    }
+  }
+)
+|> Ash.run_action()
+```
+
+### Get Token
+
+Retrieve a token by JTI or token string (`lib/ash_coffee/accounts/token.ex:22-30`):
+
+```elixir
+read :get_token do
+  description "Look up a token by JTI or token, and an optional purpose."
+  get? true
+  argument :token, :string, sensitive?: true
+  argument :jti, :string, sensitive?: true
+  argument :purpose, :string, sensitive?: false
+
+  prepare AshAuthentication.TokenResource.GetTokenPreparation
+end
+```
+
+#### Example: Getting a Token
+
+```elixir
+# Get token by JTI
+AshCoffee.Accounts.Token
+|> Ash.Query.for_read(
+  :get_token,
+  %{jti: "unique-jwt-id", purpose: "user"}
+)
+|> Ash.read_one()
+
+# Get token by token string
+AshCoffee.Accounts.Token
+|> Ash.Query.for_read(
+  :get_token,
+  %{token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."}
+)
+|> Ash.read_one()
+```
+
+### Check Token Revocation
+
+Check if a token has been revoked (`lib/ash_coffee/accounts/token.ex:32-38`):
+
+```elixir
+action :revoked?, :boolean do
+  description "Returns true if a revocation token is found for the provided token"
+  argument :token, :string, sensitive?: true
+  argument :jti, :string, sensitive?: true
+
+  run AshAuthentication.TokenResource.IsRevoked
+end
+```
+
+#### Example: Checking Revocation
+
+```elixir
+# Check if a token is revoked
+result = AshCoffee.Accounts.Token
+  |> Ash.ActionInput.for_action(
+    :revoked?,
+    %{jti: "unique-jwt-id"}
+  )
+  |> Ash.run_action()
+
+case result do
+  {:ok, true} -> :revoked
+  {:ok, false} -> :valid
+  {:error, _} -> :error
+end
+```
+
+### Revoke Token
+
+Revoke a token by token string (`lib/ash_coffee/accounts/token.ex:40-46`):
+
+```elixir
+create :revoke_token do
+  description "Revoke a token. Creates a revocation token corresponding to the provided token."
+  accept [:extra_data]
+  argument :token, :string, allow_nil?: false, sensitive?: true
+
+  change AshAuthentication.TokenResource.RevokeTokenChange
+end
+```
+
+#### Example: Revoking a Token
+
+```elixir
+# Revoke a specific token
+AshCoffee.Accounts.Token
+|> Ash.ActionInput.for_action(
+  :revoke_token,
+  %{
+    token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    extra_data: %{reason: "user_logout"}
+  }
+)
+|> Ash.run_action()
+```
+
+### Revoke Token by JTI
+
+Revoke a token by its JTI (`lib/ash_coffee/accounts/token.ex:48-55`):
+
+```elixir
+create :revoke_jti do
+  description "Revoke a token by JTI. Creates a revocation token corresponding to the provided jti."
+  accept [:extra_data]
+  argument :subject, :string, allow_nil?: false, sensitive?: true
+  argument :jti, :string, allow_nil?: false, sensitive?: true
+
+  change AshAuthentication.TokenResource.RevokeJtiChange
+end
+```
+
+#### Example: Revoking by JTI
+
+```elixir
+# Revoke a token by JTI
+AshCoffee.Accounts.Token
+|> Ash.ActionInput.for_action(
+  :revoke_jti,
+  %{
+    subject: user.id,
+    jti: "unique-jwt-id",
+    extra_data: %{reason: "security_incident"}
+  }
+)
+|> Ash.run_action()
+```
+
+### Revoke All Tokens for User
+
+Revoke all stored tokens for a specific user (`lib/ash_coffee/accounts/token.ex:69-74`):
+
+```elixir
+update :revoke_all_stored_for_subject do
+  description "Revokes all stored tokens for a specific subject."
+  accept [:extra_data]
+  argument :subject, :string, allow_nil?: false, sensitive?: true
+  change AshAuthentication.TokenResource.RevokeAllStoredForSubjectChange
+end
+```
+
+#### Example: Revoking All User Tokens
+
+```elixir
+# Revoke all tokens for a user (log out everywhere)
+AshCoffee.Accounts.Token
+|> Ash.Query.filter(subject == ^user.id)
+|> Ash.read_one!()
+|> Ash.Changeset.for_update(
+  :revoke_all_stored_for_subject,
+  %{
+    subject: user.id,
+    extra_data: %{reason: "password_change"}
+  }
+)
+|> Ash.update()
+```
+
+### Query Expired Tokens
+
+Find all expired tokens (`lib/ash_coffee/accounts/token.ex:17-20`):
+
+```elixir
+read :expired do
+  description "Look up all expired tokens."
+  filter expr(expires_at < now())
+end
+```
+
+#### Example: Finding Expired Tokens
+
+```elixir
+# Get all expired tokens
+expired_tokens = AshCoffee.Accounts.Token
+  |> Ash.Query.for_read(:expired)
+  |> Ash.read!()
+```
+
+### Delete Expired Tokens
+
+Clean up expired tokens from the database (`lib/ash_coffee/accounts/token.ex:64-67`):
+
+```elixir
+destroy :expunge_expired do
+  description "Deletes expired tokens."
+  change filter expr(expires_at < now())
+end
+```
+
+#### Example: Expunging Expired Tokens
+
+```elixir
+# Delete all expired tokens (run periodically)
+AshCoffee.Accounts.Token
+|> Ash.Query.for_read(:read)
+|> Ash.read!()
+|> Enum.each(fn token ->
+  Ash.destroy(token, action: :expunge_expired)
+end)
+```
+
+<Info>
+  Consider running the `:expunge_expired` action on a scheduled job (e.g., daily via Quantum or Oban) to prevent the tokens table from growing indefinitely.
+</Info>
+
+## Token Lifecycle
+
+<Steps>
+  <Step title="Token Generation">
+    When a user authenticates, a JWT is generated with claims (subject, expiration, purpose) and signed with the secret.
+  </Step>
+
+  <Step title="Token Storage">
+    The token is stored in the database via `:store_token` action with the JTI as the primary key.
+  </Step>
+
+  <Step title="Token Usage">
+    On subsequent requests, the token is validated:
+    - Signature verification
+    - Expiration check
+    - Database presence check (if `require_token_presence_for_authentication?` is true)
+  </Step>
+
+  <Step title="Token Revocation">
+    Tokens can be revoked individually or in bulk (e.g., on password change), making them immediately invalid.
+  </Step>
+
+  <Step title="Token Expiration">
+    Expired tokens are cleaned up periodically via `:expunge_expired` action.
+  </Step>
+</Steps>
+
+## Loading Tokens in Requests
+
+### Browser Pipeline
+
+For HTML requests, tokens are loaded from the session (`lib/ash_coffee_web/router.ex:8-16`):
+
+```elixir
+pipeline :browser do
+  plug :accepts, ["html"]
+  plug :fetch_session
+  plug :fetch_live_flash
+  plug :put_root_layout, html: {AshCoffeeWeb.Layouts, :root}
+  plug :protect_from_forgery
+  plug :put_secure_browser_headers
+  plug :load_from_session  # Loads user from session token
+end
+```
+
+### API Pipeline
+
+For JSON API requests, tokens are loaded from the Authorization header (`lib/ash_coffee_web/router.ex:18-22`):
+
+```elixir
+pipeline :api do
+  plug :accepts, ["json"]
+  plug :load_from_bearer  # Loads user from Bearer token
+  plug :set_actor, :user
+end
+```
+
+#### API Request Example
+
+```bash
+curl -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." \
+  http://localhost:4000/api/json/users
+```
+
+## Get User by Token Subject
+
+Retrieve a user from a JWT subject claim (`lib/ash_coffee/accounts/user.ex:59-64`):
+
+```elixir
+read :get_by_subject do
+  description "Get a user by the subject claim in a JWT"
+  argument :subject, :string, allow_nil?: false
+  get? true
+  prepare AshAuthentication.Preparations.FilterBySubject
+end
+```
+
+### Example: Getting User by Subject
+
+```elixir
+# Extract subject from JWT and get user
+AshCoffee.Accounts.User
+|> Ash.Query.for_read(:get_by_subject, %{subject: "user_id_from_jwt"})
+|> Ash.read_one()
+```
+
+## Log Out Everywhere
+
+The "log out everywhere" feature automatically revokes all tokens when a user changes their password (`lib/ash_coffee/accounts/user.ex:11-13`):
+
+```elixir
+log_out_everywhere do
+  apply_on_password_change? true
+end
+```
+
+<Warning>
+  When `apply_on_password_change?` is enabled, changing a password via `:change_password` or `:reset_password_with_token` actions will revoke all existing tokens. Users must re-authenticate on all devices.
+</Warning>
+
+### Manual Log Out Everywhere
+
+You can manually trigger a "log out everywhere" operation:
+
+```elixir
+# Revoke all tokens for a user
+def log_out_everywhere(user) do
+  AshCoffee.Accounts.Token
+  |> Ash.Query.filter(subject == ^user.id)
+  |> Ash.read!()
+  |> Enum.each(fn token ->
+    AshCoffee.Accounts.Token
+    |> Ash.ActionInput.for_action(:revoke_jti, %{
+      subject: token.subject,
+      jti: token.jti,
+      extra_data: %{reason: "manual_revocation"}
+    })
+    |> Ash.run_action()
+  end)
+end
+```
+
+## Token Security
+
+<CardGroup cols={2}>
+  <Card title="Signing Secret" icon="key">
+    Tokens are signed with a secret from `AshCoffee.Secrets` module
+  </Card>
+  <Card title="Database Storage" icon="database">
+    All tokens stored for tracking and revocation
+  </Card>
+  <Card title="Sensitive Fields" icon="eye-slash">
+    JTI and token fields marked as sensitive (hidden in logs)
+  </Card>
+  <Card title="Expiration" icon="clock">
+    All tokens have expiration timestamps
+  </Card>
+</CardGroup>
+
+### Security Best Practices
+
+<Steps>
+  <Step title="Use Strong Secrets">
+    Ensure `AshCoffee.Secrets` provides a cryptographically secure signing secret (at least 32 bytes).
+  </Step>
+
+  <Step title="Set Appropriate Expiration">
+    Configure token expiration times based on security requirements:
+    - Short-lived tokens (5-15 minutes) for magic links
+    - Medium-lived tokens (1-24 hours) for regular authentication
+    - Long-lived tokens (days/weeks) for "remember me" functionality
+  </Step>
+
+  <Step title="Rotate Secrets">
+    Periodically rotate signing secrets and re-issue tokens to all users.
+  </Step>
+
+  <Step title="Monitor Token Usage">
+    Track token creation and usage via the `extra_data` field for anomaly detection.
+  </Step>
+
+  <Step title="Clean Up Expired Tokens">
+    Run the `:expunge_expired` action regularly to prevent database bloat.
+  </Step>
+</Steps>
+
+## Token Purposes
+
+Tokens are created with different purposes throughout the authentication flow:
+
+| Purpose | Description | Expiration |
+|---------|-------------|------------|
+| `user` | Standard authentication token | Medium (hours to days) |
+| `reset` | Password reset token | Short (5-15 minutes) |
+| `confirm` | Email confirmation token | Medium (hours to days) |
+| `magic_link` | Magic link authentication | Short (5-15 minutes) |
+| `remember_me` | Extended session token | Long (weeks to months) |
+
+### Filtering by Purpose
+
+```elixir
+# Get all tokens for a specific purpose
+AshCoffee.Accounts.Token
+|> Ash.Query.filter(purpose == "user" and subject == ^user.id)
+|> Ash.read!()
+```
+
+## Error Handling
+
+Common token-related errors:
+
+<ResponseField name="TokenExpired" type="error">
+  Token has passed its `expires_at` timestamp
+</ResponseField>
+
+<ResponseField name="TokenRevoked" type="error">
+  Token has been explicitly revoked
+</ResponseField>
+
+<ResponseField name="TokenNotFound" type="error">
+  Token doesn't exist in database (when `require_token_presence_for_authentication?` is true)
+</ResponseField>
+
+<ResponseField name="InvalidSignature" type="error">
+  Token signature doesn't match the signing secret
+</ResponseField>
+
+### Example: Handling Token Errors
+
+```elixir
+case validate_token(token) do
+  {:ok, user} ->
+    {:ok, user}
+
+  {:error, :token_expired} ->
+    {:error, "Your session has expired. Please sign in again."}
+
+  {:error, :token_revoked} ->
+    {:error, "This token has been revoked. Please sign in again."}
+
+  {:error, :token_not_found} ->
+    {:error, "Invalid authentication token."}
+
+  {:error, :invalid_signature} ->
+    {:error, "Invalid authentication token."}
+end
+```
+
+## Monitoring and Auditing
+
+Track token activity using the `extra_data` field:
+
+```elixir
+# Store token with audit information
+AshCoffee.Accounts.Token
+|> Ash.ActionInput.for_action(
+  :store_token,
+  %{
+    token: jwt_token,
+    purpose: "user",
+    extra_data: %{
+      ip_address: conn.remote_ip |> :inet.ntoa() |> to_string(),
+      user_agent: get_req_header(conn, "user-agent") |> List.first(),
+      login_at: DateTime.utc_now(),
+      device_type: detect_device_type(conn)
+    }
+  }
+)
+|> Ash.run_action()
+```
+
+### Audit Queries
+
+```elixir
+# Find all active sessions for a user
+active_sessions = AshCoffee.Accounts.Token
+  |> Ash.Query.filter(
+    subject == ^user.id and
+    purpose == "user" and
+    expires_at > ^DateTime.utc_now()
+  )
+  |> Ash.read!()
+
+# Find all tokens created from a specific IP
+suspicious_tokens = AshCoffee.Accounts.Token
+  |> Ash.Query.filter(
+    fragment("extra_data->>'ip_address' = ?", ^suspicious_ip)
+  )
+  |> Ash.read!()
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Password Authentication" icon="lock" href="/authentication/password-auth">
+    Learn about password-based authentication
+  </Card>
+  <Card title="Magic Link" icon="wand-magic-sparkles" href="/authentication/magic-link">
+    Set up passwordless authentication
+  </Card>
+</CardGroup>

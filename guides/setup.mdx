@@ -1,0 +1,313 @@
+---
+title: Development Environment Setup
+description: Set up your development environment for Ash Coffee
+---
+
+This guide walks you through setting up a local development environment for Ash Coffee.
+
+## Prerequisites
+
+<Info>
+Ensure you have the following installed before proceeding:
+- Elixir ~> 1.15
+- PostgreSQL (version 16.0 or higher)
+- Node.js (for asset compilation)
+</Info>
+
+## Database Setup
+
+<Steps>
+  <Step title="Configure Database Credentials">
+    The default development database configuration is located in `config/dev.exs`:
+
+    ```elixir config/dev.exs
+    config :ash_coffee, AshCoffee.Repo,
+      username: "martha_pop",
+      password: "postgres_pop",
+      hostname: "localhost",
+      database: "ash_coffee_dev",
+      stacktrace: true,
+      show_sensitive_data_on_connection_error: true,
+      pool_size: 10
+    ```
+
+    Update these credentials to match your local PostgreSQL setup.
+  </Step>
+
+  <Step title="Install PostgreSQL Extensions">
+    Ash Coffee requires the following PostgreSQL extensions:
+    - `ash-functions` - Ash Framework database functions
+    - `citext` - Case-insensitive text type for email addresses
+
+    These are automatically installed during migrations via the `AshCoffee.Repo.installed_extensions/0` function.
+  </Step>
+
+  <Step title="Verify PostgreSQL Version">
+    Ensure you're running PostgreSQL 16.0 or higher:
+
+    ```bash
+    psql --version
+    ```
+
+    This requirement is enforced by `AshCoffee.Repo.min_pg_version/0`.
+  </Step>
+</Steps>
+
+## Installation
+
+<Steps>
+  <Step title="Clone the Repository">
+    ```bash
+    git clone <repository-url>
+    cd ash_coffee
+    ```
+  </Step>
+
+  <Step title="Install Dependencies">
+    ```bash
+    mix deps.get
+    ```
+  </Step>
+
+  <Step title="Run the Setup Command">
+    The `setup` alias handles database creation, migrations, asset installation, and seeding:
+
+    ```bash
+    mix setup
+    ```
+
+    This runs the following tasks:
+    - `deps.get` - Install Elixir dependencies
+    - `ash.setup` - Create and migrate the database using Ash
+    - `assets.setup` - Install Tailwind CSS and esbuild
+    - `assets.build` - Compile CSS and JavaScript assets
+    - `run priv/repo/seeds.exs` - Seed the database
+  </Step>
+
+  <Step title="Start the Development Server">
+    ```bash
+    mix phx.server
+    ```
+
+    The application will be available at `http://localhost:4000`.
+  </Step>
+</Steps>
+
+## Key Dependencies
+
+### Core Framework
+
+- **Phoenix** (~> 1.8.4) - Web framework
+- **Ash** (~> 3.0) - Resource-based framework for building Elixir applications
+- **AshPostgres** (~> 2.0) - PostgreSQL data layer for Ash
+- **AshAuthentication** (~> 4.0) - Authentication for Ash resources
+- **AshJsonApi** (~> 1.0) - JSON:API implementation for Ash
+
+### Database & Persistence
+
+- **Ecto** (~> 3.13) - Database wrapper and query language
+- **Postgrex** - PostgreSQL driver for Elixir
+- **AshPostgres** - Ash data layer for PostgreSQL
+
+### Authentication & Security
+
+- **AshAuthentication** (~> 4.0) - Full-featured authentication system
+- **AshAuthenticationPhoenix** (~> 2.0) - Phoenix integration for Ash Authentication
+- **BcryptElixir** (~> 3.0) - Password hashing
+
+### Frontend Assets
+
+- **Phoenix LiveView** (~> 1.1.0) - Real-time user experiences
+- **Tailwind** (~> 0.3) - Utility-first CSS framework (v4.1.12)
+- **Esbuild** (~> 0.10) - JavaScript bundler (v0.25.4)
+- **Heroicons** (v2.2.0) - Icon library
+
+### Email
+
+- **Swoosh** (~> 1.16) - Email composition and delivery
+
+### Utilities
+
+- **Jason** (~> 1.2) - JSON parser
+- **Gettext** (~> 1.0) - Internationalization
+- **Req** (~> 0.5) - HTTP client
+
+## Mix Aliases
+
+Ash Coffee provides several Mix aliases to streamline development:
+
+### Setup & Database
+
+```bash
+# Full project setup (recommended for first-time setup)
+mix setup
+
+# Create, migrate, and seed the database (Ecto-specific)
+mix ecto.setup
+
+# Drop and recreate the database
+mix ecto.reset
+```
+
+### Assets
+
+```bash
+# Install asset build tools (Tailwind and esbuild)
+mix assets.setup
+
+# Build assets for development
+mix assets.build
+
+# Build and minify assets for production
+mix assets.deploy
+```
+
+### Testing & Quality
+
+```bash
+# Run tests (automatically runs ash.setup --quiet first)
+mix test
+
+# Run previously failed tests
+mix test --failed
+
+# Pre-commit checks (compile with warnings as errors, clean unused deps, format, test)
+mix precommit
+```
+
+<Warning>
+Always run `mix precommit` before committing changes. This ensures code quality by:
+- Compiling with `--warnings-as-errors` flag
+- Unlocking unused dependencies
+- Formatting code
+- Running the test suite
+</Warning>
+
+## Development Workflow
+
+### Live Reloading
+
+The development server includes live reload for:
+- Static assets (excluding uploads)
+- Gettext translations (`.po` files)
+- Router, controllers, LiveViews, and LiveComponents
+
+Configuration in `config/dev.exs`:
+
+```elixir
+config :ash_coffee, AshCoffeeWeb.Endpoint,
+  live_reload: [
+    patterns: [
+      ~r"priv/static/(?!uploads/).*\.(js|css|png|jpeg|jpg|gif|svg)$"E,
+      ~r"priv/gettext/.*\.po$"E,
+      ~r"lib/ash_coffee_web/router\.ex$"E,
+      ~r"lib/ash_coffee_web/(controllers|live|components)/.*\.(ex|heex)$"E
+    ]
+  ]
+```
+
+### Asset Watchers
+
+Development mode runs watchers for automatic asset recompilation:
+
+```elixir
+watchers: [
+  esbuild: {Esbuild, :install_and_run, [:ash_coffee, ~w(--sourcemap=inline --watch)]},
+  tailwind: {Tailwind, :install_and_run, [:ash_coffee, ~w(--watch)]}
+]
+```
+
+### Development Tools
+
+Access development tools at:
+- `/dev/mailbox` - View emails sent in development (Swoosh local adapter)
+- Phoenix LiveDashboard - Monitor application metrics and performance
+
+## Testing Environment
+
+### Test Database Configuration
+
+Tests use a separate database with connection pooling:
+
+```elixir config/test.exs
+config :ash_coffee, AshCoffee.Repo,
+  username: "martha_pop",
+  password: "postgres_pop",
+  hostname: "localhost",
+  database: "ash_coffee_test#{System.get_env("MIX_TEST_PARTITION")}",
+  pool: Ecto.Adapters.SQL.Sandbox,
+  pool_size: System.schedulers_online() * 2
+```
+
+<Note>
+The `MIX_TEST_PARTITION` environment variable enables parallel test execution with isolated databases.
+</Note>
+
+### Running Tests
+
+```bash
+# Run all tests
+mix test
+
+# Run tests in a specific file
+mix test test/ash_coffee/accounts_test.exs
+
+# Run tests with verbose output
+mix test --trace
+
+# Run only failed tests from the last run
+mix test --failed
+```
+
+## Troubleshooting
+
+### Database Connection Issues
+
+If you encounter database connection errors:
+
+1. Verify PostgreSQL is running:
+   ```bash
+   pg_ctl status
+   ```
+
+2. Check credentials in `config/dev.exs`
+
+3. Ensure the database exists:
+   ```bash
+   mix ash.setup
+   ```
+
+### Asset Compilation Errors
+
+If assets fail to compile:
+
+1. Reinstall asset tools:
+   ```bash
+   mix assets.setup
+   ```
+
+2. Clear compiled assets:
+   ```bash
+   rm -rf priv/static/assets
+   mix assets.build
+   ```
+
+### Port Already in Use
+
+If port 4000 is already in use:
+
+```elixir config/dev.exs
+config :ash_coffee, AshCoffeeWeb.Endpoint,
+  http: [ip: {127, 0, 0, 1}, port: 4001]  # Change port
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Configuration" icon="gear" href="/guides/configuration">
+    Learn about application configuration and environment variables
+  </Card>
+  <Card title="Email Setup" icon="envelope" href="/guides/email-sending">
+    Configure email sending for user confirmations and password resets
+  </Card>
+</CardGroup>

@@ -1,0 +1,514 @@
+---
+title: Application Configuration
+description: Configure Ash Coffee for different environments
+---
+
+Ash Coffee uses Elixir's configuration system to manage settings across development, test, and production environments.
+
+## Configuration Files
+
+Configuration is split across multiple files:
+
+- `config/config.exs` - Shared configuration for all environments
+- `config/dev.exs` - Development-specific settings
+- `config/test.exs` - Test environment configuration
+- `config/prod.exs` - Production compile-time configuration
+- `config/runtime.exs` - Runtime configuration (loaded after compilation)
+
+<Info>
+`config/runtime.exs` is executed for all environments during startup, making it ideal for reading environment variables and secrets.
+</Info>
+
+## Core Configuration
+
+### Application Settings
+
+In `config/config.exs`:
+
+```elixir
+config :ash_coffee,
+  ecto_repos: [AshCoffee.Repo],
+  generators: [timestamp_type: :utc_datetime],
+  ash_domains: [AshCoffee.Accounts]
+```
+
+**Key settings:**
+- `ecto_repos` - List of Ecto repositories
+- `generators` - Phoenix generator defaults (uses UTC timestamps)
+- `ash_domains` - Ash Framework domains in the application
+
+### Ash Framework Configuration
+
+```elixir config/config.exs
+config :ash,
+  allow_forbidden_field_for_relationships_by_default?: true,
+  include_embedded_source_by_default?: false,
+  show_keysets_for_all_actions?: false,
+  default_page_type: :keyset,
+  policies: [no_filter_static_forbidden_reads?: false],
+  keep_read_action_loads_when_loading?: false,
+  default_actions_require_atomic?: true,
+  read_action_after_action_hooks_in_order?: true,
+  bulk_actions_default_to_errors?: true,
+  transaction_rollback_on_error?: true,
+  known_types: [AshPostgres.Timestamptz, AshPostgres.TimestamptzUsec]
+```
+
+**Important flags:**
+- `default_page_type: :keyset` - Uses keyset pagination for better performance with large datasets
+- `default_actions_require_atomic?: true` - Requires atomic operations by default for data integrity
+- `transaction_rollback_on_error?: true` - Automatically rolls back transactions on errors
+
+### JSON:API Configuration
+
+```elixir config/config.exs
+config :mime,
+  extensions: %{"json" => "application/vnd.api+json"},
+  types: %{"application/vnd.api+json" => ["json"]}
+
+config :ash_json_api,
+  show_public_calculations_when_loaded?: false,
+  authorize_update_destroy_with_error?: true
+```
+
+Configures JSON:API support for RESTful endpoints.
+
+## Phoenix Endpoint Configuration
+
+### Development
+
+```elixir config/dev.exs
+config :ash_coffee, AshCoffeeWeb.Endpoint,
+  http: [ip: {127, 0, 0, 1}],
+  check_origin: false,
+  code_reloader: true,
+  debug_errors: true,
+  secret_key_base: "f1PVrPK/luvnRcinwl/XpS4IkpJq1H1dV6I1l+jmWcyKaAZ7yuYmFXBJtoj80ai7",
+  watchers: [
+    esbuild: {Esbuild, :install_and_run, [:ash_coffee, ~w(--sourcemap=inline --watch)]},
+    tailwind: {Tailwind, :install_and_run, [:ash_coffee, ~w(--watch)]}
+  ]
+```
+
+**Development features:**
+- Binds to localhost only (`127.0.0.1`)
+- Live code reloading enabled
+- Debug error pages with stack traces
+- Asset watchers for automatic recompilation
+
+### Production
+
+Production settings are loaded from environment variables in `config/runtime.exs`:
+
+```elixir config/runtime.exs
+if config_env() == :prod do
+  config :ash_coffee, AshCoffeeWeb.Endpoint,
+    url: [host: host, port: 443, scheme: "https"],
+    http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}],
+    secret_key_base: secret_key_base
+end
+```
+
+## Environment Variables
+
+### Required for Production
+
+<Warning>
+These environment variables MUST be set in production or the application will fail to start.
+</Warning>
+
+#### DATABASE_URL
+
+PostgreSQL connection string:
+
+```bash
+DATABASE_URL=ecto://USER:PASS@HOST/DATABASE
+```
+
+Example:
+```bash
+DATABASE_URL=ecto://ash_coffee_user:securepass123@db.example.com/ash_coffee_prod
+```
+
+#### SECRET_KEY_BASE
+
+Secret key for signing cookies and session data:
+
+```bash
+SECRET_KEY_BASE=your-secret-key-here
+```
+
+Generate a new secret:
+```bash
+mix phx.gen.secret
+```
+
+#### TOKEN_SIGNING_SECRET
+
+Secret for signing authentication tokens:
+
+```bash
+TOKEN_SIGNING_SECRET=your-token-secret-here
+```
+
+Generate a new secret:
+```bash
+mix phx.gen.secret
+```
+
+<Note>
+The `TOKEN_SIGNING_SECRET` is used by `AshCoffee.Secrets` module to sign JWT tokens for user authentication.
+</Note>
+
+### Optional Environment Variables
+
+#### PHX_HOST
+
+Hostname for URL generation (defaults to `example.com`):
+
+```bash
+PHX_HOST=yourdomain.com
+```
+
+#### PORT
+
+HTTP port (defaults to `4000`):
+
+```bash
+PORT=4000
+```
+
+#### POOL_SIZE
+
+Database connection pool size (defaults to `10`):
+
+```bash
+POOL_SIZE=10
+```
+
+Increase for high-traffic applications:
+```bash
+POOL_SIZE=20
+```
+
+#### ECTO_IPV6
+
+Enable IPv6 for database connections:
+
+```bash
+ECTO_IPV6=true
+```
+
+#### PHX_SERVER
+
+Automatically start the Phoenix server (useful for releases):
+
+```bash
+PHX_SERVER=true
+```
+
+#### DNS_CLUSTER_QUERY
+
+DNS query for service discovery in clustered deployments:
+
+```bash
+DNS_CLUSTER_QUERY=ash-coffee.example.com
+```
+
+## Database Configuration
+
+### Development
+
+```elixir config/dev.exs
+config :ash_coffee, AshCoffee.Repo,
+  username: "martha_pop",
+  password: "postgres_pop",
+  hostname: "localhost",
+  database: "ash_coffee_dev",
+  stacktrace: true,
+  show_sensitive_data_on_connection_error: true,
+  pool_size: 10
+```
+
+### Test
+
+```elixir config/test.exs
+config :ash_coffee, AshCoffee.Repo,
+  username: "martha_pop",
+  password: "postgres_pop",
+  hostname: "localhost",
+  database: "ash_coffee_test#{System.get_env("MIX_TEST_PARTITION")}",
+  pool: Ecto.Adapters.SQL.Sandbox,
+  pool_size: System.schedulers_online() * 2
+```
+
+**Test-specific settings:**
+- Uses `Ecto.Adapters.SQL.Sandbox` for transaction-based test isolation
+- Pool size scales with CPU cores (`System.schedulers_online() * 2`)
+- Supports test partitioning with `MIX_TEST_PARTITION`
+
+### Production
+
+```elixir config/runtime.exs
+config :ash_coffee, AshCoffee.Repo,
+  url: database_url,
+  pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10"),
+  socket_options: maybe_ipv6
+```
+
+Configured entirely via the `DATABASE_URL` environment variable.
+
+## Authentication Configuration
+
+### Token Signing Secret
+
+The application uses `AshCoffee.Secrets` to provide the token signing secret:
+
+```elixir lib/ash_coffee/secrets.ex
+defmodule AshCoffee.Secrets do
+  use AshAuthentication.Secret
+
+  def secret_for(
+        [:authentication, :tokens, :signing_secret],
+        AshCoffee.Accounts.User,
+        _opts,
+        _context
+      ) do
+    Application.fetch_env(:ash_coffee, :token_signing_secret)
+  end
+end
+```
+
+**Development:**
+```elixir config/dev.exs
+config :ash_coffee, token_signing_secret: "pZrbSxFjmtdCEjgiZdVRa5adGoBFDQaO"
+```
+
+**Test:**
+```elixir config/test.exs
+config :ash_coffee, token_signing_secret: "Q9hRsN//NmKtSlXYbPs4EOebzkPb4wPx"
+```
+
+**Production:**
+```elixir config/runtime.exs
+config :ash_coffee,
+  token_signing_secret:
+    System.get_env("TOKEN_SIGNING_SECRET") ||
+      raise("Missing environment variable `TOKEN_SIGNING_SECRET`!")
+```
+
+### Password Hashing
+
+Bcrypt configuration for secure password hashing:
+
+```elixir config/test.exs
+# Reduce rounds in test for faster tests
+config :bcrypt_elixir, log_rounds: 1
+```
+
+<Warning>
+Never use `log_rounds: 1` in production. The default (~12 rounds) provides adequate security.
+</Warning>
+
+## Logger Configuration
+
+### Development
+
+```elixir config/dev.exs
+config :logger, :default_formatter, format: "[$level] $message\n"
+```
+
+Simple format without timestamps for easier reading.
+
+### Production
+
+```elixir config/prod.exs
+config :logger, level: :info
+```
+
+```elixir config/config.exs
+config :logger, :default_formatter,
+  format: "$time $metadata[$level] $message\n",
+  metadata: [:request_id]
+```
+
+Includes timestamps, request IDs, and log levels for production debugging.
+
+### Test
+
+```elixir config/test.exs
+config :logger, level: :warning
+```
+
+Only logs warnings and errors during tests to reduce noise.
+
+## Asset Configuration
+
+### Esbuild (JavaScript)
+
+```elixir config/config.exs
+config :esbuild,
+  version: "0.25.4",
+  ash_coffee: [
+    args: ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+  ]
+```
+
+**Configuration:**
+- Bundles `assets/js/app.js`
+- Targets ES2022 JavaScript
+- Outputs to `priv/static/assets/js`
+- Supports `@` alias for relative imports
+
+### Tailwind CSS
+
+```elixir config/config.exs
+config :tailwind,
+  version: "4.1.12",
+  ash_coffee: [
+    args: ~w(
+      --input=assets/css/app.css
+      --output=priv/static/assets/css/app.css
+    ),
+    cd: Path.expand("..", __DIR__)
+  ]
+```
+
+**Configuration:**
+- Uses Tailwind CSS v4.1.12
+- Processes `assets/css/app.css`
+- Outputs to `priv/static/assets/css/app.css`
+
+## SSL Configuration (Production)
+
+### Force SSL
+
+```elixir config/prod.exs
+config :ash_coffee, AshCoffeeWeb.Endpoint,
+  force_ssl: [rewrite_on: [:x_forwarded_proto]],
+  exclude: [
+    hosts: ["localhost", "127.0.0.1"]
+  ]
+```
+
+Forces HTTPS connections and sets HSTS headers, with exceptions for localhost.
+
+### SSL Certificates
+
+To enable HTTPS with custom certificates:
+
+```elixir config/runtime.exs
+config :ash_coffee, AshCoffeeWeb.Endpoint,
+  https: [
+    port: 443,
+    cipher_suite: :strong,
+    keyfile: System.get_env("SSL_KEY_PATH"),
+    certfile: System.get_env("SSL_CERT_PATH")
+  ]
+```
+
+## Phoenix LiveView Configuration
+
+### Shared Configuration
+
+```elixir config/config.exs
+config :ash_coffee, AshCoffeeWeb.Endpoint,
+  live_view: [signing_salt: "Wkml8FTU"]
+```
+
+### Development
+
+```elixir config/dev.exs
+config :phoenix_live_view,
+  debug_heex_annotations: true,
+  debug_attributes: true,
+  enable_expensive_runtime_checks: true
+```
+
+Enables helpful debugging features and runtime checks.
+
+### Test
+
+```elixir config/test.exs
+config :phoenix_live_view,
+  enable_expensive_runtime_checks: true
+
+config :phoenix,
+  sort_verified_routes_query_params: true
+```
+
+## Spark Formatter Configuration
+
+Customizes code formatting for Ash resources:
+
+```elixir config/config.exs
+config :spark,
+  formatter: [
+    remove_parens?: true,
+    "Ash.Resource": [
+      section_order: [
+        :authentication,
+        :token,
+        :user_identity,
+        :postgres,
+        :json_api,
+        :resource,
+        :code_interface,
+        :actions,
+        :policies,
+        :pub_sub,
+        :preparations,
+        :changes,
+        :validations,
+        :multitenancy,
+        :attributes,
+        :relationships,
+        :calculations,
+        :aggregates,
+        :identities
+      ]
+    ],
+    "Ash.Domain": [
+      section_order: [:json_api, :resources, :policies, :authorization, :domain, :execution]
+    ]
+  ]
+```
+
+This ensures consistent formatting of Ash resource and domain definitions.
+
+## Configuration Best Practices
+
+<Note>
+**Security:**
+- Never commit secrets to version control
+- Use environment variables for sensitive data in production
+- Rotate secrets regularly
+- Use different secrets for each environment
+</Note>
+
+<Info>
+**Performance:**
+- Adjust `pool_size` based on your traffic and available database connections
+- Consider multiple pools (`pool_count`) on multi-core servers
+- Monitor connection usage and adjust accordingly
+</Info>
+
+<Warning>
+**Development vs Production:**
+- Development uses permissive settings for debugging
+- Production requires explicit configuration via environment variables
+- Test environment uses fast but insecure settings (e.g., bcrypt rounds)
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Email Sending" icon="envelope" href="/guides/email-sending">
+    Configure email delivery for user confirmations and password resets
+  </Card>
+  <Card title="Authentication" icon="lock" href="/authentication/overview">
+    Learn about the authentication system
+  </Card>
+</CardGroup>

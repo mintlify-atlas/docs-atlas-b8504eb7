@@ -1,0 +1,275 @@
+---
+title: Authentication Overview
+description: Complete authentication system with password, magic link, and token-based authentication
+---
+
+Ash Coffee implements a comprehensive authentication system using the AshAuthentication framework. The system provides multiple authentication strategies, JWT token management, and email confirmation workflows.
+
+## Authentication Architecture
+
+The authentication system is built on three core components:
+
+<CardGroup cols={3}>
+  <Card title="User Resource" icon="user" href="#user-resource">
+    Handles user identity, credentials, and authentication actions
+  </Card>
+  <Card title="Token Resource" icon="key" href="#token-resource">
+    Manages JWT tokens, revocation, and expiration
+  </Card>
+  <Card title="Authentication Routes" icon="route" href="#routes">
+    Provides endpoints for sign-in, registration, and password reset
+  </Card>
+</CardGroup>
+
+## Authentication Strategies
+
+Ash Coffee supports multiple authentication strategies configured in the User resource:
+
+### Password Authentication
+
+The primary authentication method using email and password:
+
+```elixir
+strategies do
+  password :password do
+    identity_field :email
+    hash_provider AshAuthentication.BcryptProvider
+
+    resettable do
+      sender AshCoffee.Accounts.User.Senders.SendPasswordResetEmail
+      password_reset_action_name :reset_password_with_token
+      request_password_reset_action_name :request_password_reset_token
+    end
+  end
+end
+```
+
+**Features:**
+- Email-based identity
+- Bcrypt password hashing
+- Password reset via email
+- Minimum 8 character password requirement
+
+<Card title="Password Authentication" icon="lock" href="/authentication/password-auth">
+  Learn about registration, sign-in, and password reset
+</Card>
+
+### Magic Link Authentication
+
+Passwordless authentication via email links (referenced in router at line 81):
+
+```elixir
+magic_sign_in_route(AshCoffee.Accounts.User, :magic_link,
+  auth_routes_prefix: "/auth",
+  overrides: [AshCoffeeWeb.AuthOverrides, Elixir.AshAuthentication.Phoenix.Overrides.DaisyUI]
+)
+```
+
+<Card title="Magic Link Authentication" icon="wand-magic-sparkles" href="/authentication/magic-link">
+  Learn about passwordless authentication
+</Card>
+
+### Remember Me
+
+Extended session support for persistent logins:
+
+```elixir
+strategies do
+  remember_me :remember_me
+end
+```
+
+## Token Management
+
+JWT tokens are managed through a dedicated Token resource:
+
+```elixir
+tokens do
+  enabled? true
+  token_resource AshCoffee.Accounts.Token
+  signing_secret AshCoffee.Secrets
+  store_all_tokens? true
+  require_token_presence_for_authentication? true
+end
+```
+
+**Configuration:**
+- All tokens are stored in the database
+- Token presence is required for authentication
+- Supports token revocation and expiration
+- Custom signing secret via `AshCoffee.Secrets`
+
+<Card title="Token Management" icon="shield-halved" href="/authentication/token-management">
+  Learn about JWT tokens, storage, and validation
+</Card>
+
+## Email Confirmation
+
+New user accounts require email confirmation:
+
+```elixir
+confirmation :confirm_new_user do
+  monitor_fields [:email]
+  confirm_on_create? true
+  confirm_on_update? false
+  require_interaction? true
+  confirmed_at_field :confirmed_at
+  auto_confirm_actions [:sign_in_with_magic_link, :reset_password_with_token]
+  sender AshCoffee.Accounts.User.Senders.SendNewUserConfirmationEmail
+end
+```
+
+**Features:**
+- Confirmation required on registration
+- Tracks confirmation timestamp in `confirmed_at`
+- Auto-confirms for magic link and password reset
+- Email sent via Swoosh mailer
+
+## User Resource
+
+The User resource (`lib/ash_coffee/accounts/user.ex:1`) defines:
+
+<ResponseField name="id" type="uuid">
+  Primary key for the user
+</ResponseField>
+
+<ResponseField name="email" type="ci_string" required>
+  Case-insensitive email address (unique)
+</ResponseField>
+
+<ResponseField name="hashed_password" type="string" required>
+  Bcrypt-hashed password (sensitive field)
+</ResponseField>
+
+<ResponseField name="confirmed_at" type="utc_datetime_usec">
+  Timestamp when email was confirmed
+</ResponseField>
+
+## Token Resource
+
+The Token resource (`lib/ash_coffee/accounts/token.ex:1`) stores:
+
+<ResponseField name="jti" type="string" required>
+  JWT ID (primary key, sensitive)
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  User subject claim from JWT
+</ResponseField>
+
+<ResponseField name="expires_at" type="utc_datetime" required>
+  Token expiration timestamp
+</ResponseField>
+
+<ResponseField name="purpose" type="string" required>
+  Token purpose (e.g., "user", "reset", "confirm")
+</ResponseField>
+
+<ResponseField name="extra_data" type="map">
+  Additional token metadata
+</ResponseField>
+
+## Authentication Routes
+
+Defined in `lib/ash_coffee_web/router.ex:55-84`:
+
+| Route | Purpose | Path |
+|-------|---------|------|
+| `auth_routes` | Core authentication endpoints | `/auth/*` |
+| `sign_in_route` | Sign-in and registration UI | `/sign-in`, `/register` |
+| `sign_out_route` | Sign out endpoint | `/sign-out` |
+| `reset_route` | Password reset UI | `/reset` |
+| `confirm_route` | Email confirmation | `/confirm_new_user/:token` |
+| `magic_sign_in_route` | Magic link sign-in | `/auth/magic_link` |
+
+## Security Features
+
+<CardGroup cols={2}>
+  <Card title="Password Hashing" icon="hashtag">
+    Bcrypt with secure defaults
+  </Card>
+  <Card title="Token Storage" icon="database">
+    All tokens persisted and tracked
+  </Card>
+  <Card title="Token Revocation" icon="ban">
+    Immediate token invalidation
+  </Card>
+  <Card title="Log Out Everywhere" icon="right-from-bracket">
+    Revoke all tokens on password change
+  </Card>
+</CardGroup>
+
+```elixir
+log_out_everywhere do
+  apply_on_password_change? true
+end
+```
+
+<Info>
+  Changing a password automatically revokes all existing tokens, forcing re-authentication on all devices.
+</Info>
+
+## Pipelines
+
+Two authentication pipelines are configured:
+
+### Browser Pipeline
+
+```elixir
+pipeline :browser do
+  plug :accepts, ["html"]
+  plug :fetch_session
+  plug :fetch_live_flash
+  plug :put_root_layout, html: {AshCoffeeWeb.Layouts, :root}
+  plug :protect_from_forgery
+  plug :put_secure_browser_headers
+  plug :load_from_session  # Loads user from session
+end
+```
+
+### API Pipeline
+
+```elixir
+pipeline :api do
+  plug :accepts, ["json"]
+  plug :load_from_bearer  # Loads user from Bearer token
+  plug :set_actor, :user
+end
+```
+
+## LiveView Authentication
+
+Authentication guards for LiveViews (`lib/ash_coffee_web/live_user_auth.ex:1`):
+
+<ParamField path="live_user_required" type="on_mount">
+  Requires authenticated user, redirects to `/sign-in` if not authenticated
+</ParamField>
+
+<ParamField path="live_user_optional" type="on_mount">
+  Allows optional authentication, assigns `nil` if not authenticated
+</ParamField>
+
+<ParamField path="live_no_user" type="on_mount">
+  Requires no authenticated user, redirects to `/` if authenticated
+</ParamField>
+
+```elixir
+ash_authentication_live_session :authenticated_routes do
+  # Add to LiveView:
+  # on_mount {AshCoffeeWeb.LiveUserAuth, :live_user_required}
+end
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Password Authentication" icon="lock" href="/authentication/password-auth">
+    Implement registration, sign-in, and password reset
+  </Card>
+  <Card title="Magic Link" icon="wand-magic-sparkles" href="/authentication/magic-link">
+    Set up passwordless authentication
+  </Card>
+  <Card title="Token Management" icon="shield-halved" href="/authentication/token-management">
+    Manage JWT tokens and validation
+  </Card>
+</CardGroup>

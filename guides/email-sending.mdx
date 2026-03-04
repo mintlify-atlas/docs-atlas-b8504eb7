@@ -1,0 +1,511 @@
+---
+title: Email Sending
+description: Configure email delivery for user confirmations and password resets
+---
+
+Ash Coffee uses Swoosh for composing and delivering emails. Email functionality is integrated with AshAuthentication for user confirmations and password resets.
+
+## Email Configuration
+
+### Development Environment
+
+In development, emails are stored locally and can be viewed in the browser:
+
+```elixir config/config.exs
+config :ash_coffee, AshCoffee.Mailer, adapter: Swoosh.Adapters.Local
+```
+
+<Info>
+Access the development mailbox at `http://localhost:4000/dev/mailbox` to view sent emails.
+</Info>
+
+Additional development configuration:
+
+```elixir config/dev.exs
+# Disable Swoosh API client in development
+config :swoosh, :api_client, false
+```
+
+### Test Environment
+
+```elixir config/test.exs
+config :ash_coffee, AshCoffee.Mailer, adapter: Swoosh.Adapters.Test
+
+# Disable Swoosh API client in test
+config :swoosh, :api_client, false
+```
+
+The test adapter stores emails in memory for assertion in tests:
+
+```elixir
+import Swoosh.TestAssertions
+
+test "sends confirmation email" do
+  # ... trigger email sending ...
+  assert_email_sent(subject: "Confirm your email address")
+end
+```
+
+### Production Environment
+
+```elixir config/prod.exs
+# Enable Swoosh API client for production adapters
+config :swoosh, api_client: Swoosh.ApiClient.Req
+
+# Disable local memory storage
+config :swoosh, local: false
+```
+
+<Warning>
+You must configure a production email adapter in `config/runtime.exs`. The application does not include a production adapter by default.
+</Warning>
+
+## Production Email Adapters
+
+Add one of the following configurations to `config/runtime.exs` based on your email service provider.
+
+### Mailgun
+
+```elixir config/runtime.exs
+if config_env() == :prod do
+  config :ash_coffee, AshCoffee.Mailer,
+    adapter: Swoosh.Adapters.Mailgun,
+    api_key: System.get_env("MAILGUN_API_KEY"),
+    domain: System.get_env("MAILGUN_DOMAIN")
+end
+```
+
+**Required environment variables:**
+- `MAILGUN_API_KEY` - Your Mailgun API key
+- `MAILGUN_DOMAIN` - Your Mailgun domain (e.g., `mg.example.com`)
+
+### SendGrid
+
+```elixir config/runtime.exs
+if config_env() == :prod do
+  config :ash_coffee, AshCoffee.Mailer,
+    adapter: Swoosh.Adapters.Sendgrid,
+    api_key: System.get_env("SENDGRID_API_KEY")
+end
+```
+
+**Required environment variables:**
+- `SENDGRID_API_KEY` - Your SendGrid API key
+
+### Amazon SES
+
+```elixir config/runtime.exs
+if config_env() == :prod do
+  config :ash_coffee, AshCoffee.Mailer,
+    adapter: Swoosh.Adapters.AmazonSES,
+    region: System.get_env("AWS_REGION"),
+    access_key: System.get_env("AWS_ACCESS_KEY_ID"),
+    secret: System.get_env("AWS_SECRET_ACCESS_KEY")
+end
+```
+
+**Required environment variables:**
+- `AWS_REGION` - AWS region (e.g., `us-east-1`)
+- `AWS_ACCESS_KEY_ID` - AWS access key
+- `AWS_SECRET_ACCESS_KEY` - AWS secret key
+
+### Postmark
+
+```elixir config/runtime.exs
+if config_env() == :prod do
+  config :ash_coffee, AshCoffee.Mailer,
+    adapter: Swoosh.Adapters.Postmark,
+    api_key: System.get_env("POSTMARK_API_KEY")
+end
+```
+
+**Required environment variables:**
+- `POSTMARK_API_KEY` - Your Postmark server API token
+
+### SMTP
+
+For custom SMTP servers:
+
+```elixir config/runtime.exs
+if config_env() == :prod do
+  config :ash_coffee, AshCoffee.Mailer,
+    adapter: Swoosh.Adapters.SMTP,
+    relay: System.get_env("SMTP_RELAY"),
+    username: System.get_env("SMTP_USERNAME"),
+    password: System.get_env("SMTP_PASSWORD"),
+    port: String.to_integer(System.get_env("SMTP_PORT") || "587"),
+    tls: :always,
+    auth: :always
+end
+```
+
+**Required environment variables:**
+- `SMTP_RELAY` - SMTP server hostname
+- `SMTP_USERNAME` - SMTP username
+- `SMTP_PASSWORD` - SMTP password
+- `SMTP_PORT` - SMTP port (defaults to 587)
+
+## Email Senders
+
+Ash Coffee includes two email senders for authentication workflows:
+
+### Confirmation Email Sender
+
+Sends email confirmation links to new users:
+
+```elixir lib/ash_coffee/accounts/user/senders/send_new_user_confirmation_email.ex
+defmodule AshCoffee.Accounts.User.Senders.SendNewUserConfirmationEmail do
+  use AshAuthentication.Sender
+  use AshCoffeeWeb, :verified_routes
+
+  import Swoosh.Email
+
+  alias AshCoffee.Mailer
+
+  @impl true
+  def send(user, token, _) do
+    new()
+    |> from({"noreply", "noreply@example.com"})
+    |> to(to_string(user.email))
+    |> subject("Confirm your email address")
+    |> html_body(body(token: token))
+    |> Mailer.deliver!()
+  end
+
+  defp body(params) do
+    url = url(~p"/confirm_new_user/#{params[:token]}")
+
+    """
+    <p>Click this link to confirm your email:</p>
+    <p><a href="#{url}">#{url}</a></p>
+    """
+  end
+end
+```
+
+**Configuration in User resource:**
+
+```elixir lib/ash_coffee/accounts/user.ex
+authentication do
+  add_ons do
+    confirmation :confirm_new_user do
+      monitor_fields [:email]
+      confirm_on_create? true
+      confirm_on_update? false
+      require_interaction? true
+      confirmed_at_field :confirmed_at
+      auto_confirm_actions [:sign_in_with_magic_link, :reset_password_with_token]
+      sender AshCoffee.Accounts.User.Senders.SendNewUserConfirmationEmail
+    end
+  end
+end
+```
+
+**Confirmation flow:**
+1. User registers with email and password
+2. Confirmation email is sent automatically (`confirm_on_create? true`)
+3. User clicks confirmation link in email
+4. Email address is confirmed, `confirmed_at` timestamp is set
+5. User can sign in
+
+### Password Reset Email Sender
+
+Sends password reset links:
+
+```elixir lib/ash_coffee/accounts/user/senders/send_password_reset_email.ex
+defmodule AshCoffee.Accounts.User.Senders.SendPasswordResetEmail do
+  use AshAuthentication.Sender
+  use AshCoffeeWeb, :verified_routes
+
+  import Swoosh.Email
+
+  alias AshCoffee.Mailer
+
+  @impl true
+  def send(user, token, _) do
+    new()
+    |> from({"noreply", "noreply@example.com"})
+    |> to(to_string(user.email))
+    |> subject("Reset your password")
+    |> html_body(body(token: token))
+    |> Mailer.deliver!()
+  end
+
+  defp body(params) do
+    url = url(~p"/password-reset/#{params[:token]}")
+
+    """
+    <p>Click this link to reset your password:</p>
+    <p><a href="#{url}">#{url}</a></p>
+    """
+  end
+end
+```
+
+**Configuration in User resource:**
+
+```elixir lib/ash_coffee/accounts/user.ex
+authentication do
+  strategies do
+    password :password do
+      identity_field :email
+      hash_provider AshAuthentication.BcryptProvider
+
+      resettable do
+        sender AshCoffee.Accounts.User.Senders.SendPasswordResetEmail
+        password_reset_action_name :reset_password_with_token
+        request_password_reset_action_name :request_password_reset_token
+      end
+    end
+  end
+end
+```
+
+**Password reset flow:**
+1. User requests password reset via email
+2. Reset email is sent with a token
+3. User clicks reset link in email
+4. User enters new password
+5. Password is updated and user is signed in
+
+## Customizing Email Templates
+
+### Update Sender Address
+
+<Warning>
+The default sender address `noreply@example.com` must be changed to your domain before deploying to production.
+</Warning>
+
+Update the `from` address in both sender modules:
+
+```elixir
+# Before
+|> from({"noreply", "noreply@example.com"})
+
+# After
+|> from({"Ash Coffee", "noreply@ashcoffee.com"})
+```
+
+### Customize Email HTML
+
+Replace the simple HTML templates with styled versions:
+
+```elixir
+defp body(params) do
+  url = url(~p"/confirm_new_user/#{params[:token]}")
+
+  """
+  <!DOCTYPE html>
+  <html>
+    <head>
+      <style>
+        body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
+        .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+        .button {
+          display: inline-block;
+          padding: 12px 24px;
+          background-color: #4F46E5;
+          color: white;
+          text-decoration: none;
+          border-radius: 6px;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <h1>Welcome to Ash Coffee!</h1>
+        <p>Thanks for signing up. Please confirm your email address to get started.</p>
+        <p>
+          <a href="#{url}" class="button">Confirm Email Address</a>
+        </p>
+        <p>Or copy and paste this link into your browser:</p>
+        <p>#{url}</p>
+      </div>
+    </body>
+  </html>
+  """
+end
+```
+
+### Add Text Version
+
+For better deliverability, include both HTML and plain text versions:
+
+```elixir
+@impl true
+def send(user, token, _) do
+  new()
+  |> from({"Ash Coffee", "noreply@ashcoffee.com"})
+  |> to(to_string(user.email))
+  |> subject("Confirm your email address")
+  |> html_body(html_body(token: token))
+  |> text_body(text_body(token: token))
+  |> Mailer.deliver!()
+end
+
+defp text_body(params) do
+  url = url(~p"/confirm_new_user/#{params[:token]}")
+
+  """
+  Welcome to Ash Coffee!
+
+  Thanks for signing up. Please confirm your email address to get started.
+
+  Click this link to confirm your email:
+  #{url}
+  """
+end
+```
+
+## Testing Email Delivery
+
+### In Development
+
+<Steps>
+  <Step title="Trigger an email">
+    Register a new user or request a password reset through the UI.
+  </Step>
+
+  <Step title="View in mailbox">
+    Navigate to `http://localhost:4000/dev/mailbox` to see the email.
+  </Step>
+
+  <Step title="Click the link">
+    Test the confirmation or reset flow by clicking the link in the email.
+  </Step>
+</Steps>
+
+### In Tests
+
+Use Swoosh test assertions:
+
+```elixir
+defmodule AshCoffee.AccountsTest do
+  use AshCoffee.DataCase
+  import Swoosh.TestAssertions
+
+  describe "user registration" do
+    test "sends confirmation email" do
+      # Register a user
+      {:ok, user} = Accounts.register_user(%{
+        email: "test@example.com",
+        password: "password123",
+        password_confirmation: "password123"
+      })
+
+      # Assert email was sent
+      assert_email_sent(
+        subject: "Confirm your email address",
+        to: [{nil, "test@example.com"}]
+      )
+    end
+  end
+
+  describe "password reset" do
+    test "sends reset email" do
+      # Create a user
+      user = insert(:user)
+
+      # Request password reset
+      Accounts.request_password_reset(%{email: user.email})
+
+      # Assert email was sent
+      assert_email_sent(
+        subject: "Reset your password",
+        to: [{nil, to_string(user.email)}]
+      )
+    end
+  end
+end
+```
+
+### In Production
+
+<Steps>
+  <Step title="Configure adapter">
+    Set up your production email adapter in `config/runtime.exs`.
+  </Step>
+
+  <Step title="Set environment variables">
+    Configure the required environment variables for your adapter.
+  </Step>
+
+  <Step title="Test with real email">
+    Register a test account with your actual email address.
+  </Step>
+
+  <Step title="Monitor delivery">
+    Check your email provider's dashboard for delivery status and errors.
+  </Step>
+</Steps>
+
+## Email Delivery Best Practices
+
+<Note>
+**SPF, DKIM, and DMARC:**
+Configure these DNS records for your domain to improve email deliverability and prevent your emails from being marked as spam.
+</Note>
+
+<Info>
+**Rate Limiting:**
+Implement rate limiting on authentication endpoints to prevent abuse of the email sending functionality.
+</Info>
+
+<Warning>
+**Token Expiration:**
+Confirmation and reset tokens expire after a certain time. Users must request a new token if theirs expires. Configure token lifetime in the User resource.
+</Warning>
+
+## Troubleshooting
+
+### Emails Not Sending in Development
+
+Check that the local adapter is configured:
+
+```bash
+# In iex -S mix phx.server
+iex> Application.get_env(:ash_coffee, AshCoffee.Mailer)
+[adapter: Swoosh.Adapters.Local]
+```
+
+### Emails Not Appearing in Mailbox
+
+Ensure you're accessing the correct URL:
+```
+http://localhost:4000/dev/mailbox
+```
+
+Not:
+```
+http://localhost:4000/mailbox  # Wrong!
+```
+
+### Production Emails Failing
+
+Check your logs for errors and verify:
+1. Environment variables are set correctly
+2. API keys are valid
+3. Email service account is active and funded (if applicable)
+4. Your domain is verified with the email provider
+5. SPF/DKIM records are configured
+
+### Links Not Working
+
+Verify your `PHX_HOST` environment variable is set correctly in production:
+
+```bash
+PHX_HOST=yourdomain.com
+```
+
+The `verified_routes` helper uses this to generate absolute URLs in emails.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Authentication" icon="lock" href="/authentication/overview">
+    Learn more about the authentication system
+  </Card>
+  <Card title="User Resource" icon="user" href="/api/resources/user">
+    Explore the User resource and its actions
+  </Card>
+</CardGroup>

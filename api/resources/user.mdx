@@ -1,0 +1,384 @@
+---
+title: "User Resource"
+description: "Complete reference for the User resource including authentication, attributes, actions, and policies"
+---
+
+## Overview
+
+The User resource manages user accounts with built-in authentication support including password-based authentication, email confirmation, password reset, and remember-me functionality.
+
+**Resource Module:** `AshCoffee.Accounts.User`
+
+**Domain:** `AshCoffee.Accounts`
+
+**Data Layer:** PostgreSQL (`users` table)
+
+---
+
+## Attributes
+
+### Primary Key
+
+<ResponseField name="id" type="uuid" required>
+  Unique identifier for the user (UUID primary key)
+</ResponseField>
+
+### User Fields
+
+<ResponseField name="email" type="ci_string" required>
+  Case-insensitive email address for the user. Must be unique.
+  - **Public:** Yes
+  - **Constraints:** Must be unique via `:unique_email` identity
+</ResponseField>
+
+<ResponseField name="hashed_password" type="string" required>
+  Bcrypt-hashed password for authentication. Automatically hashed on user registration and password changes.
+  - **Sensitive:** Yes (never exposed in responses)
+  - **Hash Provider:** `AshAuthentication.BcryptProvider`
+</ResponseField>
+
+<ResponseField name="confirmed_at" type="utc_datetime_usec">
+  Timestamp when the user's email was confirmed. `nil` if not yet confirmed.
+  - **Confirmation Strategy:** Email confirmation required on registration
+  - **Auto-confirm Actions:** `:sign_in_with_magic_link`, `:reset_password_with_token`
+</ResponseField>
+
+---
+
+## Identities
+
+<ResponseField name="unique_email" type="identity">
+  Ensures email uniqueness across all users
+  - **Fields:** `[:email]`
+</ResponseField>
+
+---
+
+## Actions
+
+### Read Actions
+
+<Expandable title=":read (default)">
+  Standard read action for retrieving users.
+</Expandable>
+
+<Expandable title=":get_by_subject">
+  Get a user by the subject claim in a JWT token.
+  
+  **Arguments:**
+  <ParamField path="subject" type="string" required>
+    The subject claim from a JWT token
+  </ParamField>
+  
+  **Returns:** Single user (`:get? true`)
+  
+  **Preparation:** `AshAuthentication.Preparations.FilterBySubject`
+</Expandable>
+
+<Expandable title=":get_by_email">
+  Looks up a user by their email address.
+  
+  **Get By:** `:email`
+  
+  **Returns:** Single user matching the email
+</Expandable>
+
+<Expandable title=":sign_in_with_password">
+  Authenticate a user using email and password credentials.
+  
+  **Arguments:**
+  <ParamField path="email" type="ci_string" required>
+    The email to use for retrieving the user
+  </ParamField>
+  
+  <ParamField path="password" type="string" required>
+    The password to check for the matching user (sensitive)
+  </ParamField>
+  
+  **Metadata:**
+  <ResponseField name="token" type="string" required>
+    A JWT that can be used to authenticate the user
+  </ResponseField>
+  
+  **Preparation:** `AshAuthentication.Strategy.Password.SignInPreparation`
+  
+  **Returns:** Single user (`:get? true`) with JWT token in metadata
+</Expandable>
+
+<Expandable title=":sign_in_with_token">
+  Authenticate using a short-lived sign-in token, exchanging it for a standard JWT.
+  
+  <Note>
+    This action is used by generated LiveView sign-in components to exchange a short-lived token for a standard authentication token.
+  </Note>
+  
+  **Arguments:**
+  <ParamField path="token" type="string" required>
+    The short-lived sign-in token (sensitive)
+  </ParamField>
+  
+  **Metadata:**
+  <ResponseField name="token" type="string" required>
+    A JWT that can be used to authenticate the user
+  </ResponseField>
+  
+  **Preparation:** `AshAuthentication.Strategy.Password.SignInWithTokenPreparation`
+  
+  **Returns:** Single user (`:get? true`) with JWT token in metadata
+</Expandable>
+
+### Create Actions
+
+<Expandable title=":register_with_password">
+  Register a new user with email and password.
+  
+  **Arguments:**
+  <ParamField path="email" type="ci_string" required>
+    The user's email address
+  </ParamField>
+  
+  <ParamField path="password" type="string" required>
+    The proposed password in plain text (minimum 8 characters, sensitive)
+    - **Constraints:** `min_length: 8`
+  </ParamField>
+  
+  <ParamField path="password_confirmation" type="string" required>
+    Password confirmation, must match password (sensitive)
+  </ParamField>
+  
+  **Metadata:**
+  <ResponseField name="token" type="string" required>
+    A JWT that can be used to authenticate the newly created user
+  </ResponseField>
+  
+  **Changes:**
+  - Sets email attribute from argument
+  - Hashes the password using `AshAuthentication.Strategy.Password.HashPasswordChange`
+  - Generates authentication token via `AshAuthentication.GenerateTokenChange`
+  
+  **Validations:**
+  - `AshAuthentication.Strategy.Password.PasswordConfirmationValidation` - ensures password and confirmation match
+  
+  **Confirmation:**
+  - Email confirmation required on creation
+  - Confirmation email sent via `AshCoffee.Accounts.User.Senders.SendNewUserConfirmationEmail`
+</Expandable>
+
+### Update Actions
+
+<Expandable title=":change_password">
+  Allow users to change their password by providing current password and new password.
+  
+  **Arguments:**
+  <ParamField path="current_password" type="string" required>
+    The user's current password for verification (sensitive)
+  </ParamField>
+  
+  <ParamField path="password" type="string" required>
+    The new password in plain text (minimum 8 characters, sensitive)
+    - **Constraints:** `min_length: 8`
+  </ParamField>
+  
+  <ParamField path="password_confirmation" type="string" required>
+    New password confirmation, must match new password (sensitive)
+  </ParamField>
+  
+  **Validations:**
+  - `confirm(:password, :password_confirmation)` - ensures new password matches confirmation
+  - `AshAuthentication.Strategy.Password.PasswordValidation` - validates current password is correct
+  
+  **Changes:**
+  - Hashes new password using `AshAuthentication.Strategy.Password.HashPasswordChange`
+  
+  **Side Effects:**
+  - When `apply_on_password_change?` is `true`, all existing tokens are revoked (logs user out everywhere)
+</Expandable>
+
+<Expandable title=":reset_password_with_token">
+  Reset a user's password using a password reset token.
+  
+  **Arguments:**
+  <ParamField path="reset_token" type="string" required>
+    The password reset token received via email (sensitive)
+  </ParamField>
+  
+  <ParamField path="password" type="string" required>
+    The new password in plain text (minimum 8 characters, sensitive)
+    - **Constraints:** `min_length: 8`
+  </ParamField>
+  
+  <ParamField path="password_confirmation" type="string" required>
+    New password confirmation, must match password (sensitive)
+  </ParamField>
+  
+  **Validations:**
+  - `AshAuthentication.Strategy.Password.ResetTokenValidation` - validates reset token
+  - `AshAuthentication.Strategy.Password.PasswordConfirmationValidation` - ensures passwords match
+  
+  **Changes:**
+  - Hashes password using `AshAuthentication.Strategy.Password.HashPasswordChange`
+  - Generates authentication token via `AshAuthentication.GenerateTokenChange`
+  
+  **Auto-confirm:**
+  - Automatically confirms user email if not already confirmed
+</Expandable>
+
+### Generic Actions
+
+<Expandable title=":request_password_reset_token">
+  Send password reset instructions to a user if they exist.
+  
+  **Arguments:**
+  <ParamField path="email" type="ci_string" required>
+    The email address of the user requesting password reset
+  </ParamField>
+  
+  **Run:**
+  - `AshAuthentication.Strategy.Password.RequestPasswordReset` with `:get_by_email` action
+  - Creates reset token and invokes `AshCoffee.Accounts.User.Senders.SendPasswordResetEmail`
+  
+  **Note:** This action succeeds silently even if the email doesn't exist (security best practice)
+</Expandable>
+
+---
+
+## Authentication Configuration
+
+### Token Management
+
+<ResponseField name="enabled" type="boolean" default="true">
+  Token authentication is enabled
+</ResponseField>
+
+<ResponseField name="token_resource" type="module">
+  Tokens are managed via `AshCoffee.Accounts.Token` resource
+</ResponseField>
+
+<ResponseField name="store_all_tokens" type="boolean" default="true">
+  All issued tokens are stored in the database
+</ResponseField>
+
+<ResponseField name="require_token_presence" type="boolean" default="true">
+  Token must exist in database for authentication
+</ResponseField>
+
+### Authentication Strategies
+
+<Tabs>
+  <Tab title="Password Strategy">
+    **Strategy Name:** `:password`
+    
+    **Configuration:**
+    - **Identity Field:** `:email`
+    - **Hash Provider:** `AshAuthentication.BcryptProvider`
+    - **Resettable:** Yes, with email-based reset token flow
+    - **Reset Action:** `:reset_password_with_token`
+    - **Request Reset Action:** `:request_password_reset_token`
+  </Tab>
+  
+  <Tab title="Remember Me">
+    **Strategy Name:** `:remember_me`
+    
+    Provides long-lived authentication tokens for "remember me" functionality.
+  </Tab>
+</Tabs>
+
+### Add-ons
+
+<Expandable title="Email Confirmation">
+  **Name:** `:confirm_new_user`
+  
+  **Configuration:**
+  - **Monitored Fields:** `[:email]`
+  - **Confirm on Create:** `true`
+  - **Confirm on Update:** `false`
+  - **Require Interaction:** `true` (user must click confirmation link)
+  - **Confirmed At Field:** `:confirmed_at`
+  - **Sender:** `AshCoffee.Accounts.User.Senders.SendNewUserConfirmationEmail`
+  
+  **Auto-confirm Actions:**
+  - `:sign_in_with_magic_link`
+  - `:reset_password_with_token`
+</Expandable>
+
+<Expandable title="Log Out Everywhere">
+  **Configuration:**
+  - **Apply on Password Change:** `true`
+  
+  When a user changes their password, all existing authentication tokens are revoked, logging them out from all devices.
+</Expandable>
+
+---
+
+## Policies
+
+<ResponseField name="AshAuthentication bypass" type="policy">
+  **Check:** `AshAuthentication.Checks.AshAuthenticationInteraction`
+  
+  **Rule:** `authorize_if always()`
+  
+  **Description:** Allows AshAuthentication extension to interact with the User resource for authentication operations.
+</ResponseField>
+
+---
+
+## Usage Examples
+
+### Register a New User
+
+```elixir
+AshCoffee.Accounts.User
+|> Ash.Changeset.for_create(
+  :register_with_password,
+  %{
+    email: "user@example.com",
+    password: "SecurePass123",
+    password_confirmation: "SecurePass123"
+  }
+)
+|> AshCoffee.Accounts.create!()
+```
+
+### Sign In with Password
+
+```elixir
+case AshCoffee.Accounts.User
+     |> Ash.Query.for_read(
+       :sign_in_with_password,
+       %{email: "user@example.com", password: "SecurePass123"}
+     )
+     |> AshCoffee.Accounts.read_one() do
+  {:ok, user, metadata} ->
+    # metadata.token contains the JWT
+    {:ok, user, metadata.token}
+  
+  {:error, _} ->
+    {:error, "Invalid credentials"}
+end
+```
+
+### Request Password Reset
+
+```elixir
+AshCoffee.Accounts.User
+|> Ash.ActionInput.for_action(
+  :request_password_reset_token,
+  %{email: "user@example.com"}
+)
+|> AshCoffee.Accounts.run_action()
+```
+
+### Change Password
+
+```elixir
+user
+|> Ash.Changeset.for_update(
+  :change_password,
+  %{
+    current_password: "OldPass123",
+    password: "NewSecurePass456",
+    password_confirmation: "NewSecurePass456"
+  }
+)
+|> AshCoffee.Accounts.update!()
+```

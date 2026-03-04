@@ -1,0 +1,486 @@
+---
+title: Authentication
+description: Authentication endpoints for user registration, sign in, password reset, and email confirmation
+---
+
+The Ash Coffee API provides comprehensive authentication capabilities using the AshAuthentication framework with JWT tokens.
+
+## Authentication Strategy
+
+The API uses a password-based authentication strategy with the following features:
+
+- Email as the identity field (case-insensitive)
+- Bcrypt password hashing
+- JWT token generation and validation
+- Password reset via email
+- Email confirmation for new accounts
+- Token revocation on password change
+
+<Note>
+All authentication endpoints use the JSON:API format. Remember to include the correct `Content-Type` and `Accept` headers.
+</Note>
+
+## Register User
+
+<CodeGroup>
+```bash cURL
+curl -X POST http://localhost:4000/api/json/users \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "email": "user@example.com",
+        "password": "mypassword123",
+        "password_confirmation": "mypassword123"
+      }
+    }
+  }'
+```
+</CodeGroup>
+
+Create a new user account with email and password.
+
+### Request Body
+
+<ParamField body="data.type" type="string" required>
+  Must be `"user"`
+</ParamField>
+
+<ParamField body="data.attributes.email" type="string" required>
+  User's email address (case-insensitive). Must be unique.
+</ParamField>
+
+<ParamField body="data.attributes.password" type="string" required>
+  User's password in plain text. Must be at least 8 characters.
+</ParamField>
+
+<ParamField body="data.attributes.password_confirmation" type="string" required>
+  Password confirmation. Must match the password field.
+</ParamField>
+
+### Response
+
+<ResponseField name="data.id" type="uuid">
+  The unique identifier for the created user
+</ResponseField>
+
+<ResponseField name="data.type" type="string">
+  Resource type: `"user"`
+</ResponseField>
+
+<ResponseField name="data.attributes.email" type="string">
+  The user's email address
+</ResponseField>
+
+<ResponseField name="data.attributes.confirmed_at" type="datetime" nullable>
+  Timestamp when the email was confirmed. `null` if unconfirmed.
+</ResponseField>
+
+<ResponseField name="data.meta.token" type="string">
+  JWT authentication token to use for subsequent requests
+</ResponseField>
+
+<Note>
+If email confirmation is enabled, users must confirm their email before they can sign in. The token is still returned but may have limited permissions until confirmed.
+</Note>
+
+### Validation Rules
+
+- **Email**: Must be a valid email format and unique across all users
+- **Password**: Minimum 8 characters
+- **Password Confirmation**: Must exactly match the password field
+
+### Error Responses
+
+<Expandable title="422 - Validation Errors">
+```json
+{
+  "errors": [
+    {
+      "status": "422",
+      "code": "invalid",
+      "title": "Validation Error",
+      "detail": "password: must be at least 8 characters",
+      "source": {
+        "pointer": "/data/attributes/password"
+      }
+    }
+  ]
+}
+```
+
+Common validation errors:
+- Password too short (< 8 characters)
+- Password and confirmation don't match
+- Email already taken
+- Invalid email format
+</Expandable>
+
+## Sign In
+
+<CodeGroup>
+```bash cURL
+curl -X POST http://localhost:4000/api/json/users/sign_in \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "email": "user@example.com",
+        "password": "mypassword123"
+      }
+    }
+  }'
+```
+</CodeGroup>
+
+Authenticate with email and password to receive a JWT token.
+
+### Request Body
+
+<ParamField body="data.attributes.email" type="string" required>
+  User's email address (case-insensitive)
+</ParamField>
+
+<ParamField body="data.attributes.password" type="string" required>
+  User's password in plain text
+</ParamField>
+
+### Response
+
+<ResponseField name="data.id" type="uuid">
+  The user's unique identifier
+</ResponseField>
+
+<ResponseField name="data.attributes.email" type="string">
+  The user's email address
+</ResponseField>
+
+<ResponseField name="data.attributes.confirmed_at" type="datetime" nullable>
+  Email confirmation timestamp, or `null` if not confirmed
+</ResponseField>
+
+<ResponseField name="data.meta.token" type="string">
+  JWT token for authenticating subsequent requests
+</ResponseField>
+
+### Error Responses
+
+<Expandable title="401 - Authentication Failed">
+```json
+{
+  "errors": [
+    {
+      "status": "401",
+      "code": "authentication_failed",
+      "title": "Authentication Failed",
+      "detail": "Incorrect email or password"
+    }
+  ]
+}
+```
+
+Possible causes:
+- Incorrect email or password
+- User account does not exist
+- Email not confirmed (if confirmation is required)
+</Expandable>
+
+<Warning>
+If email confirmation is enabled and required, users cannot sign in until they confirm their email address.
+</Warning>
+
+## Request Password Reset
+
+<CodeGroup>
+```bash cURL
+curl -X POST http://localhost:4000/api/json/users/password/reset_request \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "email": "user@example.com"
+      }
+    }
+  }'
+```
+</CodeGroup>
+
+Request a password reset email. This endpoint always returns success to prevent email enumeration attacks.
+
+### Request Body
+
+<ParamField body="data.attributes.email" type="string" required>
+  Email address of the account to reset
+</ParamField>
+
+### Response
+
+```json
+{
+  "data": {
+    "type": "success",
+    "attributes": {
+      "message": "If an account exists with that email, password reset instructions have been sent."
+    }
+  }
+}
+```
+
+<Note>
+For security, this endpoint always returns success even if the email doesn't exist. If a matching account is found, an email is sent with a password reset token.
+</Note>
+
+## Reset Password with Token
+
+<CodeGroup>
+```bash cURL
+curl -X PATCH http://localhost:4000/api/json/users/password/reset \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "reset_token": "abc123resettoken456",
+        "password": "newpassword123",
+        "password_confirmation": "newpassword123"
+      }
+    }
+  }'
+```
+</CodeGroup>
+
+Reset a user's password using the token received via email.
+
+### Request Body
+
+<ParamField body="data.attributes.reset_token" type="string" required>
+  The password reset token received via email
+</ParamField>
+
+<ParamField body="data.attributes.password" type="string" required>
+  New password (minimum 8 characters)
+</ParamField>
+
+<ParamField body="data.attributes.password_confirmation" type="string" required>
+  Must match the new password
+</ParamField>
+
+### Response
+
+<ResponseField name="data.id" type="uuid">
+  The user's unique identifier
+</ResponseField>
+
+<ResponseField name="data.attributes.email" type="string">
+  The user's email address
+</ResponseField>
+
+<ResponseField name="data.meta.token" type="string">
+  New JWT token (all previous tokens are revoked)
+</ResponseField>
+
+<Warning>
+Resetting a password automatically revokes all existing tokens. Users will need to use the new token returned in the response.
+</Warning>
+
+### Error Responses
+
+<Expandable title="422 - Invalid Token or Validation Error">
+```json
+{
+  "errors": [
+    {
+      "status": "422",
+      "code": "invalid",
+      "title": "Invalid Reset Token",
+      "detail": "The password reset token is invalid or has expired"
+    }
+  ]
+}
+```
+
+Common errors:
+- Invalid or expired reset token
+- Password too short
+- Password and confirmation don't match
+</Expandable>
+
+## Confirm Email
+
+<CodeGroup>
+```bash cURL
+curl -X POST http://localhost:4000/api/json/users/confirm \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "confirm_token": "abc123confirmtoken456"
+      }
+    }
+  }'
+```
+</CodeGroup>
+
+Confirm a user's email address using the token sent during registration.
+
+### Request Body
+
+<ParamField body="data.attributes.confirm_token" type="string" required>
+  The email confirmation token received via email
+</ParamField>
+
+### Response
+
+<ResponseField name="data.id" type="uuid">
+  The user's unique identifier
+</ResponseField>
+
+<ResponseField name="data.attributes.email" type="string">
+  The confirmed email address
+</ResponseField>
+
+<ResponseField name="data.attributes.confirmed_at" type="datetime">
+  Timestamp when the email was confirmed
+</ResponseField>
+
+### Confirmation Behavior
+
+- **On Registration**: Confirmation is required for new users
+- **Monitor Field**: Changes to email address trigger a new confirmation requirement
+- **Auto-confirm Actions**: Magic link sign-in and password reset automatically confirm the email
+
+<Note>
+Email confirmation is configured to monitor the `email` field. If a user changes their email, a new confirmation will be required.
+</Note>
+
+## Change Password (Authenticated)
+
+<CodeGroup>
+```bash cURL
+curl -X PATCH http://localhost:4000/api/json/users/me/password \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "current_password": "oldpassword123",
+        "password": "newpassword456",
+        "password_confirmation": "newpassword456"
+      }
+    }
+  }'
+```
+</CodeGroup>
+
+Change the password for an authenticated user.
+
+### Request Body
+
+<ParamField body="data.attributes.current_password" type="string" required>
+  The user's current password for verification
+</ParamField>
+
+<ParamField body="data.attributes.password" type="string" required>
+  New password (minimum 8 characters)
+</ParamField>
+
+<ParamField body="data.attributes.password_confirmation" type="string" required>
+  Must match the new password
+</ParamField>
+
+### Response
+
+<ResponseField name="data.id" type="uuid">
+  The user's unique identifier
+</ResponseField>
+
+<ResponseField name="data.attributes.email" type="string">
+  The user's email address
+</ResponseField>
+
+<Warning>
+Changing a password automatically revokes all existing tokens. The current token will no longer be valid after this operation.
+</Warning>
+
+## Token Security
+
+The authentication system implements several security features:
+
+### Token Storage
+
+All tokens are stored in the `tokens` table with the following properties:
+
+- **JTI**: Unique token identifier (JWT ID)
+- **Subject**: User identifier the token belongs to
+- **Purpose**: Token purpose (authentication, reset, confirmation, etc.)
+- **Expires At**: Token expiration timestamp
+- **Extra Data**: Additional metadata in JSON format
+
+### Token Revocation
+
+Tokens are automatically revoked in these scenarios:
+
+1. **Password Change**: All user tokens are revoked when password changes
+2. **Password Reset**: All tokens revoked when password is reset
+3. **Manual Revocation**: Tokens can be individually revoked
+4. **Expiration**: Expired tokens are automatically invalid
+
+### Token Requirements
+
+- **Presence Required**: All authentication actions require a valid token
+- **Signing Secret**: Tokens are signed with a server secret key
+- **Storage**: All tokens must be stored in the database
+
+<Note>
+The token signing secret is configured via `AshCoffee.Secrets`. Ensure this is properly configured in production.
+</Note>
+
+## Security Best Practices
+
+1. **Always use HTTPS** in production to protect tokens in transit
+2. **Store tokens securely** on the client (avoid localStorage for sensitive apps)
+3. **Implement token refresh** for long-lived sessions
+4. **Validate token expiration** on the client side
+5. **Use strong passwords** and enforce password policies
+6. **Monitor failed authentication attempts** to detect attacks
+7. **Implement rate limiting** on authentication endpoints
+
+## Testing Authentication
+
+Complete authentication flow example:
+
+```bash
+# 1. Register
+RESPONSE=$(curl -s -X POST http://localhost:4000/api/json/users \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "email": "test@example.com",
+        "password": "testpass123",
+        "password_confirmation": "testpass123"
+      }
+    }
+  }')
+
+# 2. Extract token
+TOKEN=$(echo $RESPONSE | jq -r '.data.meta.token')
+
+# 3. Use token for authenticated requests
+curl http://localhost:4000/api/json/users/me \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.api+json"
+```

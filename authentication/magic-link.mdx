@@ -1,0 +1,411 @@
+---
+title: Magic Link Authentication
+description: Passwordless authentication using email-based magic links
+---
+
+Magic link authentication provides a passwordless sign-in experience where users receive a unique link via email to authenticate without entering a password.
+
+## Overview
+
+Magic links offer a streamlined authentication flow:
+
+<Steps>
+  <Step title="User enters email">
+    The user provides their email address on the magic link sign-in form.
+  </Step>
+
+  <Step title="Link sent via email">
+    A unique, time-limited authentication link is generated and sent to the user's email.
+  </Step>
+
+  <Step title="User clicks link">
+    The user clicks the link in their email to complete authentication.
+  </Step>
+
+  <Step title="Automatic sign-in">
+    The link validates the token and signs the user in, creating a session.
+  </Step>
+</Steps>
+
+## Configuration
+
+Magic link authentication is configured in the User resource and router. While the User resource doesn't explicitly show a magic link strategy configuration, it's referenced in the router and auto-confirm actions.
+
+### Router Configuration
+
+Magic link routes are defined in the router (`lib/ash_coffee_web/router.ex:81-84`):
+
+```elixir
+magic_sign_in_route(AshCoffee.Accounts.User, :magic_link,
+  auth_routes_prefix: "/auth",
+  overrides: [
+    AshCoffeeWeb.AuthOverrides,
+    Elixir.AshAuthentication.Phoenix.Overrides.DaisyUI
+  ]
+)
+```
+
+### Route Parameters
+
+<ParamField path="resource" type="module" required>
+  The User resource module (`AshCoffee.Accounts.User`)
+</ParamField>
+
+<ParamField path="strategy_name" type="atom" required>
+  The magic link strategy identifier (`:magic_link`)
+</ParamField>
+
+<ParamField path="auth_routes_prefix" type="string" default="/auth">
+  URL prefix for authentication routes
+</ParamField>
+
+<ParamField path="overrides" type="list">
+  UI component overrides for customization
+</ParamField>
+
+## Auto-Confirmation
+
+Magic link authentication automatically confirms user email addresses (`lib/ash_coffee/accounts/user.ex:21`):
+
+```elixir
+confirmation :confirm_new_user do
+  monitor_fields [:email]
+  confirm_on_create? true
+  confirm_on_update? false
+  require_interaction? true
+  confirmed_at_field :confirmed_at
+  auto_confirm_actions [:sign_in_with_magic_link, :reset_password_with_token]
+  sender AshCoffee.Accounts.User.Senders.SendNewUserConfirmationEmail
+end
+```
+
+<Info>
+  The `:sign_in_with_magic_link` action is listed in `auto_confirm_actions`, meaning users who sign in via magic link are automatically confirmed without requiring a separate confirmation step.
+</Info>
+
+## How It Works
+
+### Token Generation
+
+When a user requests a magic link:
+
+1. **User lookup**: The system finds the user by email address
+2. **Token generation**: A unique JWT token is created with:
+   - Short expiration time (typically 5-15 minutes)
+   - User's subject claim (user ID)
+   - Purpose set to "magic_link" or similar
+3. **Token storage**: Token is stored in the Token resource (`lib/ash_coffee/accounts/token.ex:1`)
+4. **Email delivery**: Link containing the token is sent via email
+
+### Token Validation
+
+When a user clicks the magic link:
+
+1. **Token extraction**: The token is extracted from the URL
+2. **Token lookup**: System retrieves the token from the database
+3. **Validation checks**:
+   - Token exists and hasn't been revoked
+   - Token hasn't expired
+   - Token purpose matches "magic_link"
+4. **User authentication**: If valid, user is signed in and session is created
+5. **Auto-confirmation**: User's `confirmed_at` timestamp is set
+
+## Token Management
+
+Magic link tokens are managed through the Token resource with these key attributes:
+
+<ResponseField name="jti" type="string" required>
+  Unique JWT ID for the magic link token
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  User ID encoded in the token
+</ResponseField>
+
+<ResponseField name="expires_at" type="utc_datetime" required>
+  Token expiration timestamp (typically 5-15 minutes from creation)
+</ResponseField>
+
+<ResponseField name="purpose" type="string" required>
+  Token purpose (e.g., "magic_link")
+</ResponseField>
+
+<ResponseField name="extra_data" type="map">
+  Additional metadata (e.g., IP address, user agent)
+</ResponseField>
+
+## Security Considerations
+
+<Warning>
+  Magic links are bearer tokens - anyone with the link can authenticate as the user. Implement short expiration times and one-time use tokens for security.
+</Warning>
+
+### Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Short Expiration" icon="clock">
+    Set magic link tokens to expire within 5-15 minutes
+  </Card>
+  <Card title="One-Time Use" icon="1">
+    Revoke tokens immediately after use to prevent replay attacks
+  </Card>
+  <Card title="Email Security" icon="shield">
+    Ensure email transport is secure (TLS/SSL)
+  </Card>
+  <Card title="Rate Limiting" icon="gauge-high">
+    Limit magic link requests per email/IP to prevent abuse
+  </Card>
+</CardGroup>
+
+### Token Storage
+
+All magic link tokens are stored in the database due to the configuration (`lib/ash_coffee/accounts/user.ex:26-32`):
+
+```elixir
+tokens do
+  enabled? true
+  token_resource AshCoffee.Accounts.Token
+  signing_secret AshCoffee.Secrets
+  store_all_tokens? true
+  require_token_presence_for_authentication? true
+end
+```
+
+<ParamField path="store_all_tokens?" type="boolean" default="true">
+  When enabled, all tokens (including magic links) are stored in the database for tracking and revocation
+</ParamField>
+
+<ParamField path="require_token_presence_for_authentication?" type="boolean" default="true">
+  Requires tokens to exist in the database for authentication, enabling immediate revocation
+</ParamField>
+
+## Implementation Example
+
+### Request Magic Link
+
+```elixir
+# Request a magic link for a user
+defmodule MyApp.Auth do
+  def request_magic_link(email) do
+    # The AshAuthentication framework handles the magic link request
+    # This is typically triggered by the UI form
+    case AshCoffee.Accounts.User
+         |> Ash.Query.filter(email == ^email)
+         |> Ash.read_one() do
+      {:ok, nil} ->
+        # Return success even if user doesn't exist (prevent enumeration)
+        {:ok, :sent}
+
+      {:ok, user} ->
+        # Magic link generation and email sending handled by framework
+        {:ok, :sent}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+end
+```
+
+### Handle Magic Link Click
+
+```elixir
+# The framework automatically handles magic link validation
+# When a user clicks the link, the following occurs:
+
+# 1. Token is extracted from URL parameters
+# 2. Token is validated via Token resource actions
+# 3. User is retrieved via :get_by_subject action
+# 4. Session is created and user is redirected
+
+# Example of the :get_by_subject action (lib/ash_coffee/accounts/user.ex:59-64):
+read :get_by_subject do
+  description "Get a user by the subject claim in a JWT"
+  argument :subject, :string, allow_nil?: false
+  get? true
+  prepare AshAuthentication.Preparations.FilterBySubject
+end
+```
+
+## Email Delivery
+
+While the codebase doesn't show a specific magic link email sender, you can create one following the pattern of existing senders:
+
+```elixir
+defmodule AshCoffee.Accounts.User.Senders.SendMagicLinkEmail do
+  @moduledoc """
+  Sends a magic link authentication email
+  """
+
+  use AshAuthentication.Sender
+  use AshCoffeeWeb, :verified_routes
+  import Swoosh.Email
+  alias AshCoffee.Mailer
+
+  @impl true
+  def send(user, token, _opts) do
+    new()
+    |> from({"noreply", "noreply@example.com"})
+    |> to(to_string(user.email))
+    |> subject("Sign in to Ash Coffee")
+    |> html_body(body(token: token))
+    |> Mailer.deliver!()
+  end
+
+  defp body(params) do
+    url = url(~p"/auth/user/magic_link?token=#{params[:token]}")
+
+    """
+    <h2>Sign in to Ash Coffee</h2>
+    <p>Click the link below to sign in to your account:</p>
+    <p><a href="#{url}">Sign in now</a></p>
+    <p>This link will expire in 15 minutes.</p>
+    <p>If you didn't request this link, you can safely ignore this email.</p>
+    """
+  end
+end
+```
+
+## UI Integration
+
+The magic link route automatically generates LiveView components with DaisyUI styling:
+
+```elixir
+overrides: [
+  AshCoffeeWeb.AuthOverrides,
+  Elixir.AshAuthentication.Phoenix.Overrides.DaisyUI
+]
+```
+
+### Customizing the UI
+
+You can override default components by creating custom overrides in `AshCoffeeWeb.AuthOverrides`:
+
+```elixir
+defmodule AshCoffeeWeb.AuthOverrides do
+  use AshAuthentication.Phoenix.Overrides
+
+  # Override the magic link sign-in component
+  override AshAuthentication.Phoenix.Components.MagicLink do
+    # Custom implementation
+  end
+end
+```
+
+## Routes
+
+Magic link authentication provides the following routes:
+
+| Path | Method | Purpose |
+|------|--------|----------|
+| `/auth/user/magic_link` | GET | Request magic link form |
+| `/auth/user/magic_link` | POST | Send magic link email |
+| `/auth/user/magic_link?token=...` | GET | Validate token and sign in |
+
+## Token Revocation
+
+Revoke magic link tokens using Token resource actions (`lib/ash_coffee/accounts/token.ex:40-46`):
+
+```elixir
+# Revoke a specific token
+AshCoffee.Accounts.Token
+|> Ash.ActionInput.for_action(
+  :revoke_token,
+  %{token: "magic_link_token"}
+)
+|> Ash.run_action()
+
+# Revoke all tokens for a user
+AshCoffee.Accounts.Token
+|> Ash.Query.filter(subject == user_id)
+|> Ash.read!()
+|> Enum.each(fn token ->
+  Ash.destroy!(token)
+end)
+```
+
+<Info>
+  After a magic link is used for authentication, it should be immediately revoked to prevent reuse.
+</Info>
+
+## User Experience
+
+### Advantages
+
+<CardGroup cols={2}>
+  <Card title="No Password Needed" icon="user-lock">
+    Users don't need to remember or manage passwords
+  </Card>
+  <Card title="Faster Sign-In" icon="bolt">
+    Streamlined authentication flow with fewer steps
+  </Card>
+  <Card title="Auto-Confirmation" icon="circle-check">
+    Email is automatically confirmed on first use
+  </Card>
+  <Card title="Secure" icon="shield-check">
+    Email control proves identity ownership
+  </Card>
+</CardGroup>
+
+### Considerations
+
+<CardGroup cols={2}>
+  <Card title="Email Dependency" icon="envelope">
+    Requires reliable email delivery
+  </Card>
+  <Card title="Email Access" icon="inbox">
+    User must have access to their email
+  </Card>
+  <Card title="Limited Expiration" icon="hourglass">
+    Links expire quickly for security
+  </Card>
+  <Card title="Not Offline" icon="wifi-slash">
+    Requires internet connectivity to receive email
+  </Card>
+</CardGroup>
+
+## Combining with Password Auth
+
+Users can have both password and magic link authentication enabled simultaneously. This provides flexibility:
+
+- **Password auth**: For users who prefer traditional login
+- **Magic link**: For quick, passwordless access
+- **Password reset**: Uses magic link automatically confirms email
+
+```elixir
+# Both strategies coexist in the User resource
+strategies do
+  password :password do
+    # Password configuration
+  end
+
+  # Magic link strategy (configured via router)
+end
+```
+
+## Testing Magic Links
+
+In development, magic link emails are viewable in Swoosh's mailbox preview:
+
+```elixir
+# In router (lib/ash_coffee_web/router.ex:105)
+if Application.compile_env(:ash_coffee, :dev_routes) do
+  scope "/dev" do
+    pipe_through :browser
+    forward "/mailbox", Plug.Swoosh.MailboxPreview
+  end
+end
+```
+
+Visit `http://localhost:4000/dev/mailbox` to view sent emails during development.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Token Management" icon="shield-halved" href="/authentication/token-management">
+    Learn about JWT tokens, storage, and validation
+  </Card>
+  <Card title="Password Authentication" icon="lock" href="/authentication/password-auth">
+    Set up traditional email/password authentication
+  </Card>
+</CardGroup>

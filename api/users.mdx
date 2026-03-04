@@ -1,0 +1,513 @@
+---
+title: User Management
+description: Endpoints for managing user accounts and profiles
+---
+
+The Users API provides endpoints for managing user accounts, including reading user data and updating user information.
+
+## User Resource
+
+The User resource represents a user account in the system with the following structure:
+
+### Attributes
+
+<ParamField body="id" type="uuid">
+  Unique identifier for the user (auto-generated)
+</ParamField>
+
+<ParamField body="email" type="string">
+  User's email address (case-insensitive, unique)
+</ParamField>
+
+<ParamField body="hashed_password" type="string">
+  Bcrypt-hashed password (sensitive, not included in responses)
+</ParamField>
+
+<ParamField body="confirmed_at" type="datetime" nullable>
+  Timestamp when the user confirmed their email address. `null` if not confirmed.
+</ParamField>
+
+<Note>
+The `hashed_password` field is sensitive and will never be included in API responses. Passwords are only accepted during registration and password changes.
+</Note>
+
+## Get Current User
+
+<CodeGroup>
+```bash cURL
+curl http://localhost:4000/api/json/users/me \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -H "Accept: application/vnd.api+json"
+```
+</CodeGroup>
+
+Retrieve the currently authenticated user's information.
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token: `Bearer YOUR_JWT_TOKEN`
+</ParamField>
+
+<ParamField header="Accept" type="string" required>
+  Must be `application/vnd.api+json`
+</ParamField>
+
+### Response
+
+```json
+{
+  "data": {
+    "type": "user",
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "attributes": {
+      "email": "user@example.com",
+      "confirmed_at": "2026-03-04T10:30:00.000000Z"
+    }
+  }
+}
+```
+
+<ResponseField name="data.type" type="string">
+  Resource type: `"user"`
+</ResponseField>
+
+<ResponseField name="data.id" type="uuid">
+  The user's unique identifier
+</ResponseField>
+
+<ResponseField name="data.attributes.email" type="string">
+  The user's email address
+</ResponseField>
+
+<ResponseField name="data.attributes.confirmed_at" type="datetime" nullable>
+  Email confirmation timestamp, or `null` if unconfirmed
+</ResponseField>
+
+### Error Responses
+
+<Expandable title="401 - Unauthorized">
+```json
+{
+  "errors": [
+    {
+      "status": "401",
+      "code": "unauthorized",
+      "title": "Unauthorized",
+      "detail": "Authentication required"
+    }
+  ]
+}
+```
+
+This error occurs when:
+- No `Authorization` header is provided
+- The token is invalid or expired
+- The token has been revoked
+</Expandable>
+
+## Get User by ID
+
+<CodeGroup>
+```bash cURL
+curl http://localhost:4000/api/json/users/550e8400-e29b-41d4-a716-446655440000 \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -H "Accept: application/vnd.api+json"
+```
+</CodeGroup>
+
+Retrieve a specific user by their unique identifier.
+
+### Path Parameters
+
+<ParamField path="id" type="uuid" required>
+  The unique identifier of the user
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token: `Bearer YOUR_JWT_TOKEN`
+</ParamField>
+
+<ParamField header="Accept" type="string" required>
+  Must be `application/vnd.api+json`
+</ParamField>
+
+### Response
+
+Same format as [Get Current User](#get-current-user).
+
+### Error Responses
+
+<Expandable title="404 - User Not Found">
+```json
+{
+  "errors": [
+    {
+      "status": "404",
+      "code": "not_found",
+      "title": "Not Found",
+      "detail": "User not found"
+    }
+  ]
+}
+```
+</Expandable>
+
+<Expandable title="403 - Forbidden">
+```json
+{
+  "errors": [
+    {
+      "status": "403",
+      "code": "forbidden",
+      "title": "Forbidden",
+      "detail": "You don't have permission to access this user"
+    }
+  ]
+}
+```
+
+This may occur if the authorization policy prevents access to other users' data.
+</Expandable>
+
+## Get User by Email
+
+<CodeGroup>
+```bash cURL
+curl "http://localhost:4000/api/json/users?filter[email]=user@example.com" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -H "Accept: application/vnd.api+json"
+```
+</CodeGroup>
+
+Look up a user by their email address using query filters.
+
+### Query Parameters
+
+<ParamField query="filter[email]" type="string" required>
+  Email address to search for (case-insensitive)
+</ParamField>
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "type": "user",
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "attributes": {
+        "email": "user@example.com",
+        "confirmed_at": "2026-03-04T10:30:00.000000Z"
+      }
+    }
+  ]
+}
+```
+
+<Note>
+This endpoint returns an array of users matching the filter. Since email is unique, it will contain at most one user.
+</Note>
+
+## List Users
+
+<CodeGroup>
+```bash cURL
+curl "http://localhost:4000/api/json/users?page[limit]=10" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -H "Accept: application/vnd.api+json"
+```
+</CodeGroup>
+
+Retrieve a paginated list of users.
+
+### Query Parameters
+
+<ParamField query="page[limit]" type="integer" default="20">
+  Number of users to return per page (max 100)
+</ParamField>
+
+<ParamField query="page[offset]" type="integer" default="0">
+  Number of users to skip for pagination
+</ParamField>
+
+<ParamField query="page[after]" type="string">
+  Keyset pagination cursor for fetching the next page
+</ParamField>
+
+<ParamField query="page[before]" type="string">
+  Keyset pagination cursor for fetching the previous page
+</ParamField>
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "type": "user",
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "attributes": {
+        "email": "user1@example.com",
+        "confirmed_at": "2026-03-04T10:30:00.000000Z"
+      }
+    },
+    {
+      "type": "user",
+      "id": "660e8400-e29b-41d4-a716-446655440001",
+      "attributes": {
+        "email": "user2@example.com",
+        "confirmed_at": null
+      }
+    }
+  ],
+  "meta": {
+    "page": {
+      "limit": 10,
+      "offset": 0,
+      "count": 2
+    }
+  }
+}
+```
+
+<Note>
+The API uses keyset pagination by default for better performance. Use the `after` and `before` cursors from the response for navigating pages.
+</Note>
+
+## User Actions
+
+The User resource supports several actions beyond standard CRUD operations:
+
+### Available Actions
+
+<ResponseField name="read" type="action">
+  Standard read action for retrieving user(s)
+</ResponseField>
+
+<ResponseField name="sign_in_with_password" type="action">
+  Authenticate with email and password. See [Authentication](/api/authentication#sign-in).
+</ResponseField>
+
+<ResponseField name="sign_in_with_token" type="action">
+  Exchange a short-lived sign-in token for a full JWT. Used by LiveView components.
+</ResponseField>
+
+<ResponseField name="register_with_password" type="action">
+  Create a new user account. See [Authentication](/api/authentication#register-user).
+</ResponseField>
+
+<ResponseField name="change_password" type="action">
+  Update user password with current password verification. See [Authentication](/api/authentication#change-password-authenticated).
+</ResponseField>
+
+<ResponseField name="request_password_reset_token" type="action">
+  Request a password reset email. See [Authentication](/api/authentication#request-password-reset).
+</ResponseField>
+
+<ResponseField name="reset_password_with_token" type="action">
+  Reset password using email token. See [Authentication](/api/authentication#reset-password-with-token).
+</ResponseField>
+
+<ResponseField name="get_by_subject" type="action">
+  Internal action to retrieve user from JWT subject claim
+</ResponseField>
+
+<ResponseField name="get_by_email" type="action">
+  Look up user by email address (used internally for authentication)
+</ResponseField>
+
+## Authorization Policies
+
+The User resource implements authorization policies using Ash.Policy.Authorizer:
+
+### Policy Rules
+
+- **AshAuthentication Interactions**: All AshAuthentication-related actions bypass normal authorization
+- **Read Access**: Users can read their own data; admin policies may grant broader access
+- **Update Access**: Users can update their own data through specific actions (change_password)
+- **Create Access**: Registration is open through the `register_with_password` action
+
+<Warning>
+The exact authorization rules depend on your deployment configuration. Contact your API administrator for details on access controls.
+</Warning>
+
+## Email Confirmation
+
+Users have an email confirmation workflow:
+
+### Confirmation Fields
+
+<ParamField body="confirmed_at" type="datetime" nullable>
+  Timestamp when email was confirmed, or `null` if unconfirmed
+</ParamField>
+
+### Confirmation Behavior
+
+- **On Create**: New users receive a confirmation email
+- **Require Interaction**: Users must click the confirmation link
+- **Monitor Changes**: Email field changes trigger new confirmation
+- **Auto-confirm**: Magic link and password reset actions auto-confirm
+
+<Note>
+The confirmation sender is configured as `AshCoffee.Accounts.User.Senders.SendNewUserConfirmationEmail`.
+</Note>
+
+## User Identities
+
+The User resource enforces a unique email identity:
+
+```elixir
+identity :unique_email, [:email]
+```
+
+This ensures:
+- No duplicate email addresses
+- Case-insensitive uniqueness (via `ci_string` type)
+- Database-level constraint enforcement
+
+## Data Types
+
+### Email Field
+
+The email field uses the `:ci_string` (case-insensitive string) type:
+
+- Stored in lowercase internally
+- Queries are case-insensitive
+- Display preserves original casing
+
+```bash
+# These all match the same user:
+filter[email]=User@Example.COM
+filter[email]=user@example.com
+filter[email]=USER@EXAMPLE.COM
+```
+
+### DateTime Fields
+
+All datetime fields use `:utc_datetime_usec` format:
+
+```json
+{
+  "confirmed_at": "2026-03-04T10:30:45.123456Z"
+}
+```
+
+- Timezone: Always UTC
+- Precision: Microseconds
+- Format: ISO 8601
+
+## Related Resources
+
+### Tokens
+
+Users have associated tokens stored in the `tokens` resource:
+
+- **Authentication tokens**: For API access
+- **Reset tokens**: For password reset
+- **Confirmation tokens**: For email confirmation
+- **Revocation tokens**: For tracking revoked tokens
+
+Tokens are managed automatically by AshAuthentication and are not directly accessible via the API.
+
+## Example Workflows
+
+### Complete User Registration Flow
+
+```bash
+# 1. Register new user
+curl -X POST http://localhost:4000/api/json/users \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "email": "newuser@example.com",
+        "password": "securepass123",
+        "password_confirmation": "securepass123"
+      }
+    }
+  }'
+
+# Response includes token in meta:
+# {"data": {..., "meta": {"token": "eyJhbG..."}}}
+
+# 2. Check if email is confirmed
+curl http://localhost:4000/api/json/users/me \
+  -H "Authorization: Bearer eyJhbG..." \
+  -H "Accept: application/vnd.api+json"
+
+# Response shows confirmed_at status:
+# {"data": {"attributes": {"confirmed_at": null}}}
+
+# 3. User clicks confirmation link in email
+# (Confirmation endpoint is called automatically)
+
+# 4. Verify confirmation
+curl http://localhost:4000/api/json/users/me \
+  -H "Authorization: Bearer eyJhbG..." \
+  -H "Accept: application/vnd.api+json"
+
+# Response now shows confirmation:
+# {"data": {"attributes": {"confirmed_at": "2026-03-04T10:30:00.000000Z"}}}
+```
+
+### Password Change Flow
+
+```bash
+# Change password for authenticated user
+curl -X PATCH http://localhost:4000/api/json/users/me/password \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -H "Authorization: Bearer OLD_TOKEN" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "current_password": "oldpass123",
+        "password": "newpass456",
+        "password_confirmation": "newpass456"
+      }
+    }
+  }'
+
+# Old token is now invalid - use returned token for future requests
+```
+
+## Best Practices
+
+1. **Always validate tokens** before making requests
+2. **Handle 401 responses** by redirecting to login
+3. **Cache user data** appropriately but refresh on significant actions
+4. **Use HTTPS** to protect user data in transit
+5. **Implement proper error handling** for all user operations
+6. **Respect email case-insensitivity** in your application
+7. **Monitor confirmation status** and prompt users if unconfirmed
+
+## Testing User Endpoints
+
+```bash
+# Get authentication token (from registration or sign in)
+TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+# Test get current user
+curl http://localhost:4000/api/json/users/me \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.api+json" \
+  | jq
+
+# Test get by email
+curl "http://localhost:4000/api/json/users?filter[email]=test@example.com" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.api+json" \
+  | jq
+
+# Test list users with pagination
+curl "http://localhost:4000/api/json/users?page[limit]=5" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.api+json" \
+  | jq
+```

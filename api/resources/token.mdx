@@ -1,0 +1,444 @@
+---
+title: "Token Resource"
+description: "Complete reference for the Token resource managing authentication tokens, revocation, and token lifecycle"
+---
+
+## Overview
+
+The Token resource manages JWT authentication tokens including storage, revocation, expiration, and lifecycle management. It works in conjunction with the User resource to provide secure token-based authentication.
+
+**Resource Module:** `AshCoffee.Accounts.Token`
+
+**Domain:** `AshCoffee.Accounts`
+
+**Data Layer:** PostgreSQL (`tokens` table)
+
+**Extension:** `AshAuthentication.TokenResource`
+
+---
+
+## Attributes
+
+### Primary Key
+
+<ResponseField name="jti" type="string" required>
+  JWT ID (JTI) - unique identifier for the token, serves as the primary key
+  - **Public:** Yes
+  - **Sensitive:** Yes
+  - **Allow Nil:** No
+</ResponseField>
+
+### Token Fields
+
+<ResponseField name="subject" type="string" required>
+  The subject the token is issued for (typically user ID)
+  - **Public:** Yes
+  - **Allow Nil:** No
+</ResponseField>
+
+<ResponseField name="expires_at" type="utc_datetime" required>
+  Timestamp when the token expires
+  - **Public:** Yes
+  - **Allow Nil:** No
+</ResponseField>
+
+<ResponseField name="purpose" type="string" required>
+  The purpose for which the token was issued (e.g., "access", "refresh", "password_reset")
+  - **Public:** Yes
+  - **Allow Nil:** No
+</ResponseField>
+
+<ResponseField name="extra_data" type="map">
+  Additional metadata associated with the token
+  - **Public:** Yes
+  - **Type:** JSON map
+</ResponseField>
+
+### Timestamps
+
+<ResponseField name="created_at" type="utc_datetime">
+  Timestamp when the token was created (auto-generated)
+</ResponseField>
+
+<ResponseField name="updated_at" type="utc_datetime">
+  Timestamp when the token was last updated (auto-updated)
+</ResponseField>
+
+---
+
+## Actions
+
+### Read Actions
+
+<Expandable title=":read (default)">
+  Standard read action for retrieving tokens.
+</Expandable>
+
+<Expandable title=":expired">
+  Look up all expired tokens.
+  
+  **Filter:** `expires_at < now()`
+  
+  **Returns:** List of tokens that have passed their expiration time
+  
+  **Use Case:** Commonly used with `:expunge_expired` action to clean up old tokens
+</Expandable>
+
+<Expandable title=":get_token">
+  Look up a token by JTI or token string, with optional purpose filtering.
+  
+  **Arguments:**
+  <ParamField path="token" type="string">
+    The token string to look up (sensitive)
+  </ParamField>
+  
+  <ParamField path="jti" type="string">
+    The JTI (JWT ID) to look up (sensitive)
+  </ParamField>
+  
+  <ParamField path="purpose" type="string">
+    Optional purpose to filter by (e.g., "access", "refresh")
+  </ParamField>
+  
+  **Returns:** Single token (`:get? true`)
+  
+  **Preparation:** `AshAuthentication.TokenResource.GetTokenPreparation`
+  
+  <Note>
+    Provide either `token` or `jti`, not both. The `purpose` parameter is optional.
+  </Note>
+</Expandable>
+
+### Create Actions
+
+<Expandable title=":store_token">
+  Stores a token for the provided purpose.
+  
+  **Accepted Attributes:**
+  - `:extra_data`
+  - `:purpose`
+  
+  **Arguments:**
+  <ParamField path="token" type="string" required>
+    The JWT token string to store (sensitive)
+  </ParamField>
+  
+  **Change:** `AshAuthentication.TokenResource.StoreTokenChange`
+  
+  **Description:** Parses the token and stores it with extracted metadata (jti, subject, expires_at)
+</Expandable>
+
+<Expandable title=":revoke_token">
+  Revoke a token by creating a corresponding revocation token.
+  
+  **Accepted Attributes:**
+  - `:extra_data`
+  
+  **Arguments:**
+  <ParamField path="token" type="string" required>
+    The JWT token string to revoke (sensitive)
+  </ParamField>
+  
+  **Change:** `AshAuthentication.TokenResource.RevokeTokenChange`
+  
+  **Description:** Creates a revocation record for the specified token, preventing its further use
+</Expandable>
+
+<Expandable title=":revoke_jti">
+  Revoke a token by JTI, creating a corresponding revocation token.
+  
+  **Accepted Attributes:**
+  - `:extra_data`
+  
+  **Arguments:**
+  <ParamField path="subject" type="string" required>
+    The subject (typically user ID) the token belongs to (sensitive)
+  </ParamField>
+  
+  <ParamField path="jti" type="string" required>
+    The JTI (JWT ID) to revoke (sensitive)
+  </ParamField>
+  
+  **Change:** `AshAuthentication.TokenResource.RevokeJtiChange`
+  
+  **Description:** Creates a revocation record using JTI and subject, useful when you don't have the full token string
+</Expandable>
+
+### Update Actions
+
+<Expandable title=":revoke_all_stored_for_subject">
+  Revoke all stored tokens for a specific subject (e.g., all tokens for a user).
+  
+  **Accepted Attributes:**
+  - `:extra_data`
+  
+  **Arguments:**
+  <ParamField path="subject" type="string" required>
+    The subject (typically user ID) whose tokens should be revoked (sensitive)
+  </ParamField>
+  
+  **Change:** `AshAuthentication.TokenResource.RevokeAllStoredForSubjectChange`
+  
+  **Use Case:** Implements "log out everywhere" functionality or security response to account compromise
+</Expandable>
+
+### Destroy Actions
+
+<Expandable title=":expunge_expired">
+  Delete expired tokens from the database.
+  
+  **Filter:** `expires_at < now()`
+  
+  **Description:** Permanently removes tokens that have passed their expiration time
+  
+  **Use Case:** Scheduled cleanup job to maintain database hygiene
+  
+  <Note>
+    This is a destructive operation. Consider running this as a periodic background job.
+  </Note>
+</Expandable>
+
+### Generic Actions
+
+<Expandable title=":revoked?">
+  Check if a token has been revoked.
+  
+  **Return Type:** `:boolean`
+  
+  **Arguments:**
+  <ParamField path="token" type="string">
+    The JWT token string to check (sensitive)
+  </ParamField>
+  
+  <ParamField path="jti" type="string">
+    The JTI to check (sensitive)
+  </ParamField>
+  
+  **Run:** `AshAuthentication.TokenResource.IsRevoked`
+  
+  **Returns:** `true` if a revocation token exists, `false` otherwise
+  
+  <Note>
+    Provide either `token` or `jti`, not both.
+  </Note>
+</Expandable>
+
+---
+
+## Policies
+
+<ResponseField name="AshAuthentication bypass" type="policy">
+  **Check:** `AshAuthentication.Checks.AshAuthenticationInteraction`
+  
+  **Rule:** `authorize_if always()`
+  
+  **Description:** Allows the AshAuthentication extension to interact with the Token resource for token management operations.
+</ResponseField>
+
+---
+
+## Token Lifecycle
+
+### Token States
+
+```mermaid
+stateDiagram-v2
+    [*] --> Created: store_token
+    Created --> Active: Not expired
+    Created --> Expired: expires_at < now()
+    Active --> Revoked: revoke_token/revoke_jti
+    Active --> Expired: expires_at < now()
+    Expired --> [*]: expunge_expired
+    Revoked --> [*]: expunge_expired (if expired)
+```
+
+<Tabs>
+  <Tab title="Active">
+    Token is stored and has not expired. Can be used for authentication.
+    
+    **Characteristics:**
+    - `expires_at` is in the future
+    - No revocation record exists
+    - Can be validated and used for authentication
+  </Tab>
+  
+  <Tab title="Expired">
+    Token has passed its expiration time.
+    
+    **Characteristics:**
+    - `expires_at < now()`
+    - Cannot be used for authentication
+    - Can be cleaned up via `:expunge_expired`
+  </Tab>
+  
+  <Tab title="Revoked">
+    Token has been explicitly revoked before expiration.
+    
+    **Characteristics:**
+    - Revocation record exists
+    - Cannot be used for authentication
+    - Typically created via logout or security operations
+  </Tab>
+</Tabs>
+
+---
+
+## Usage Examples
+
+### Store a Token
+
+```elixir
+AshCoffee.Accounts.Token
+|> Ash.Changeset.for_create(
+  :store_token,
+  %{
+    token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    purpose: "access",
+    extra_data: %{device: "mobile", ip: "192.168.1.1"}
+  }
+)
+|> AshCoffee.Accounts.create!()
+```
+
+### Check if Token is Revoked
+
+```elixir
+AshCoffee.Accounts.Token
+|> Ash.ActionInput.for_action(
+  :revoked?,
+  %{token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."}
+)
+|> AshCoffee.Accounts.run_action!()
+# Returns: true or false
+```
+
+### Revoke a Specific Token
+
+```elixir
+AshCoffee.Accounts.Token
+|> Ash.Changeset.for_create(
+  :revoke_token,
+  %{
+    token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    extra_data: %{reason: "user_logout"}
+  }
+)
+|> AshCoffee.Accounts.create!()
+```
+
+### Revoke All Tokens for a User
+
+```elixir
+AshCoffee.Accounts.Token
+|> Ash.Query.filter(subject == ^user_id)
+|> AshCoffee.Accounts.read_one!()
+|> case do
+  nil -> :ok
+  token ->
+    token
+    |> Ash.Changeset.for_update(
+      :revoke_all_stored_for_subject,
+      %{
+        subject: user_id,
+        extra_data: %{reason: "password_change"}
+      }
+    )
+    |> AshCoffee.Accounts.update!()
+end
+```
+
+### Get All Expired Tokens
+
+```elixir
+AshCoffee.Accounts.Token
+|> Ash.Query.for_read(:expired)
+|> AshCoffee.Accounts.read!()
+```
+
+### Clean Up Expired Tokens
+
+```elixir
+# Typically run as a scheduled job
+AshCoffee.Accounts.Token
+|> Ash.Query.for_read(:expired)
+|> AshCoffee.Accounts.read!()
+|> Enum.each(fn token ->
+  token
+  |> Ash.Changeset.for_destroy(:expunge_expired)
+  |> AshCoffee.Accounts.destroy!()
+end)
+```
+
+### Look Up Token by JTI
+
+```elixir
+AshCoffee.Accounts.Token
+|> Ash.Query.for_read(
+  :get_token,
+  %{jti: "unique-jti-value", purpose: "access"}
+)
+|> AshCoffee.Accounts.read_one()
+```
+
+---
+
+## Integration with User Resource
+
+The Token resource is automatically used by the User resource for authentication operations:
+
+- **Token Storage:** All tokens are stored when `store_all_tokens?` is `true`
+- **Token Validation:** Authentication requires valid, non-revoked tokens
+- **Password Change:** Triggers `revoke_all_stored_for_subject` when configured
+- **Logout:** Uses `revoke_token` to invalidate specific sessions
+
+<Note>
+  Token configuration in the User resource:
+  ```elixir
+  tokens do
+    enabled? true
+    token_resource AshCoffee.Accounts.Token
+    store_all_tokens? true
+    require_token_presence_for_authentication? true
+  end
+  ```
+</Note>
+
+---
+
+## Best Practices
+
+### Security
+
+- Always treat token strings and JTIs as sensitive data
+- Implement regular cleanup of expired tokens via scheduled jobs
+- Use `revoke_all_stored_for_subject` when users change passwords
+- Monitor `extra_data` for security events and audit trails
+
+### Performance
+
+- Index the `subject` and `expires_at` columns for faster queries
+- Schedule `:expunge_expired` during low-traffic periods
+- Consider token expiration times based on security vs. UX tradeoffs
+
+### Maintenance
+
+```elixir
+# Example scheduled cleanup job (run daily)
+defmodule AshCoffee.Scheduler.TokenCleanup do
+  use Oban.Worker, queue: :maintenance
+
+  @impl Oban.Worker
+  def perform(_job) do
+    AshCoffee.Accounts.Token
+    |> Ash.Query.for_read(:expired)
+    |> AshCoffee.Accounts.read!()
+    |> Enum.each(fn token ->
+      token
+      |> Ash.Changeset.for_destroy(:expunge_expired)
+      |> AshCoffee.Accounts.destroy!()
+    end)
+    
+    :ok
+  end
+end
+```

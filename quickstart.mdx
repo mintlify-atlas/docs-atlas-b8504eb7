@@ -1,80 +1,373 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: 'Quickstart'
+description: 'Get started with Ash Coffee in under 5 minutes'
+icon: 'rocket'
 ---
 
-## Get started in three steps
+<Note>
+  This guide will walk you through setting up Ash Coffee locally, creating your database, and making your first authenticated API calls.
+</Note>
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+Before you begin, ensure you have the following installed:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+- **Elixir** 1.15 or higher
+- **PostgreSQL** 14 or higher
+- **Node.js** (for asset compilation)
+- **Git**
 
-### Step 2: Deploy your changes
+<Steps>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
+<Step title="Clone and Install Dependencies">
+
+Clone the Ash Coffee repository and install dependencies:
+
+```bash
+git clone <your-repo-url>
+cd ash_coffee
+mix setup
+```
+
+The `mix setup` alias (defined in `mix.exs:92`) runs:
+- `mix deps.get` - Install Elixir dependencies
+- `mix ash.setup` - Set up Ash resources and run migrations
+- `mix assets.setup` - Install Tailwind and esbuild
+- `mix assets.build` - Compile CSS and JavaScript assets
+- `mix run priv/repo/seeds.exs` - Run database seeds
+
+</Step>
+
+<Step title="Configure Database">
+
+Ash Coffee uses PostgreSQL. Update your database credentials in `config/dev.exs`:
+
+```elixir config/dev.exs
+config :ash_coffee, AshCoffee.Repo,
+  username: "martha_pop",
+  password: "postgres_pop",
+  hostname: "localhost",
+  database: "ash_coffee_dev",
+  stacktrace: true,
+  show_sensitive_data_on_connection_error: true,
+  pool_size: 10
+```
+
+<Warning>
+  Make sure PostgreSQL is running before proceeding. You can start it with `brew services start postgresql` on macOS or `sudo systemctl start postgresql` on Linux.
+</Warning>
+
+The database will be automatically created when you run `mix setup`.
+
+</Step>
+
+<Step title="Start the Server">
+
+Start the Phoenix server:
+
+```bash
+mix phx.server
+```
+
+Or start it inside IEx (Interactive Elixir) for debugging:
+
+```bash
+iex -S mix phx.server
+```
+
+You should see output like:
+
+```
+[info] Running AshCoffeeWeb.Endpoint with Bandit 1.5.x at 127.0.0.1:4000 (http)
+[info] Access AshCoffeeWeb.Endpoint at http://localhost:4000
+```
+
+The server runs on **port 4000** by default (configured in `config/runtime.exs:24`).
+
+</Step>
+
+<Step title="Verify Installation">
+
+Open your browser and navigate to:
+
+```
+http://localhost:4000
+```
+
+You should see the Ash Coffee welcome page.
+
+<Accordion title="Development Tools">
+  While the server is running, you can access:
+  
+  - **LiveDashboard**: http://localhost:4000/dev/dashboard
+  - **Mailbox Preview**: http://localhost:4000/dev/mailbox
+  - **API Documentation**: http://localhost:4000/api/json/swaggerui
 </Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+</Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+</Steps>
 
-### Step 3: Go live
+## Making Your First API Calls
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+Ash Coffee provides a JSON:API-compliant REST API at `/api/json` with authentication powered by Ash Authentication.
 
-## Next steps
+### Register a New User
 
-Now that you have your docs running, explore these key features:
+Create your first user account:
 
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+```bash
+curl -X POST http://localhost:4000/api/json/users/register \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "users",
+      "attributes": {
+        "email": "user@example.com",
+        "password": "SecurePass123",
+        "password_confirmation": "SecurePass123"
+      }
+    }
+  }'
+```
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  The `register_with_password` action (defined in `lib/ash_coffee/accounts/user.ex:140`) requires:
+  - Email (case-insensitive string)
+  - Password (minimum 8 characters)
+  - Password confirmation (must match password)
 </Note>
+
+Successful response:
+
+```json
+{
+  "data": {
+    "type": "users",
+    "id": "abc123-def456-...",
+    "attributes": {
+      "email": "user@example.com",
+      "confirmed_at": null
+    },
+    "meta": {
+      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+    }
+  }
+}
+```
+
+The response includes a JWT token in the `meta.token` field for immediate authentication.
+
+### Sign In
+
+Authenticate with email and password:
+
+```bash
+curl -X POST http://localhost:4000/api/json/users/sign_in \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "users",
+      "attributes": {
+        "email": "user@example.com",
+        "password": "SecurePass123"
+      }
+    }
+  }'
+```
+
+Successful response:
+
+```json
+{
+  "data": {
+    "type": "users",
+    "id": "abc123-def456-...",
+    "attributes": {
+      "email": "user@example.com"
+    },
+    "meta": {
+      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+    }
+  }
+}
+```
+
+<Warning>
+  Store the JWT token securely. You'll need it for authenticated requests.
+</Warning>
+
+### Make Authenticated Requests
+
+Use the JWT token in the `Authorization` header:
+
+```bash
+curl -X GET http://localhost:4000/api/json/users/me \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." \
+  -H "Accept: application/vnd.api+json"
+```
+
+The API pipeline (configured in `lib/ash_coffee_web/router.ex:18-22`) automatically:
+1. Loads the token from the `Authorization` header via `:load_from_bearer`
+2. Sets the authenticated user as the actor via `:set_actor`
+
+## Authentication Features
+
+Ash Coffee includes several authentication features out of the box:
+
+<CardGroup cols={2}>
+  <Card title="Password Authentication" icon="key">
+    Email and password-based authentication with bcrypt hashing
+  </Card>
+  <Card title="Password Reset" icon="arrow-rotate-left">
+    Request password reset tokens via email
+  </Card>
+  <Card title="Email Confirmation" icon="envelope-circle-check">
+    Confirm user email addresses with confirmation tokens
+  </Card>
+  <Card title="Remember Me" icon="clock">
+    Long-lived sessions with remember me tokens
+  </Card>
+</CardGroup>
+
+### Request Password Reset
+
+```bash
+curl -X POST http://localhost:4000/api/json/users/request_password_reset \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "attributes": {
+        "email": "user@example.com"
+      }
+    }
+  }'
+```
+
+The reset email will be sent to the configured mailer. In development, view emails at:
+```
+http://localhost:4000/dev/mailbox
+```
+
+### Reset Password with Token
+
+```bash
+curl -X POST http://localhost:4000/api/json/users/reset_password \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "attributes": {
+        "reset_token": "<token-from-email>",
+        "password": "NewSecurePass123",
+        "password_confirmation": "NewSecurePass123"
+      }
+    }
+  }'
+```
+
+## API Configuration
+
+The JSON:API is configured with these settings:
+
+<CodeGroup>
+```elixir config/config.exs
+config :mime,
+  extensions: %{"json" => "application/vnd.api+json"},
+  types: %{"application/vnd.api+json" => ["json"]}
+
+config :ash_json_api,
+  show_public_calculations_when_loaded?: false,
+  authorize_update_destroy_with_error?: true
+```
+
+```elixir lib/ash_coffee_web/router.ex
+scope "/api/json" do
+  pipe_through [:api]
+
+  forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
+    path: "/api/json/open_api",
+    default_model_expand_depth: 4
+
+  forward "/", AshCoffeeWeb.AshJsonApiRouter
+end
+```
+</CodeGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Authentication" href="/authentication/overview" icon="shield-halved">
+    Learn about authentication strategies and user management
+  </Card>
+  <Card title="API Reference" href="/api/overview" icon="code">
+    Explore all available API endpoints
+  </Card>
+  <Card title="User Resource" href="/api/resources/user" icon="user">
+    Understand the User resource and its actions
+  </Card>
+  <Card title="Configuration" href="/guides/configuration" icon="gear">
+    Configure your Ash Coffee application
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Database connection errors">
+    Ensure PostgreSQL is running and the credentials in `config/dev.exs` match your setup.
+    
+    ```bash
+    # Check PostgreSQL status
+    pg_isready
+    
+    # Create database manually if needed
+    createdb ash_coffee_dev
+    ```
+  </Accordion>
+  
+  <Accordion title="Port already in use">
+    If port 4000 is already in use, you can change it by setting the `PORT` environment variable:
+    
+    ```bash
+    PORT=4001 mix phx.server
+    ```
+  </Accordion>
+  
+  <Accordion title="Asset compilation errors">
+    If you encounter errors with Tailwind or esbuild:
+    
+    ```bash
+    # Reinstall asset tools
+    mix assets.setup
+    mix assets.build
+    ```
+  </Accordion>
+  
+  <Accordion title="Migration errors">
+    Reset the database and run migrations again:
+    
+    ```bash
+    mix ash.reset
+    ```
+    
+    This will drop, create, and migrate your database.
+  </Accordion>
+</AccordionGroup>
+
+## Running Tests
+
+Run the test suite to verify your installation:
+
+```bash
+mix test
+```
+
+Or run tests with coverage:
+
+```bash
+mix test --cover
+```
+
+The test environment uses its own database configuration (see `config/test.exs`).

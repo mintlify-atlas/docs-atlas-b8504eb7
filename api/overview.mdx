@@ -1,0 +1,206 @@
+---
+title: API Overview
+description: Getting started with the Ash Coffee API
+---
+
+The Ash Coffee API is a RESTful JSON:API compliant interface built with Ash Framework and Phoenix, providing authentication and user management capabilities.
+
+## Base URL
+
+All API requests should be made to:
+
+```
+http://localhost:4000/api/json
+```
+
+In production, replace `localhost:4000` with your deployed domain.
+
+## Content Type
+
+The API follows the [JSON:API specification](https://jsonapi.org/). All requests and responses use the JSON:API media type:
+
+```
+Content-Type: application/vnd.api+json
+Accept: application/vnd.api+json
+```
+
+## Authentication
+
+The API uses bearer token authentication. After registering or signing in, include the JWT token in the `Authorization` header:
+
+```bash
+Authorization: Bearer <your-jwt-token>
+```
+
+### Authentication Flow
+
+1. **Register** a new user account
+2. **Confirm** your email address (if confirmation is enabled)
+3. **Sign in** to receive a JWT token
+4. **Include the token** in subsequent API requests
+
+<Note>
+Tokens are managed by the `AshAuthentication` extension and stored in the database. All tokens are required for authentication requests.
+</Note>
+
+## Token Management
+
+The API implements several token security features:
+
+- **Token Storage**: All tokens are stored in the database for tracking and revocation
+- **Token Revocation**: Tokens can be revoked individually or all at once
+- **Password Change**: Changing your password revokes all existing tokens
+- **Token Expiration**: Tokens have expiration times managed automatically
+
+## Request Format
+
+All POST and PATCH requests must include a JSON:API formatted body:
+
+```json
+{
+  "data": {
+    "type": "user",
+    "attributes": {
+      "email": "user@example.com",
+      "password": "securepassword123"
+    }
+  }
+}
+```
+
+## Response Format
+
+Successful responses return JSON:API formatted data:
+
+```json
+{
+  "data": {
+    "type": "user",
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "attributes": {
+      "email": "user@example.com",
+      "confirmed_at": "2026-03-04T10:30:00.000000Z"
+    },
+    "meta": {
+      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+    }
+  }
+}
+```
+
+## Error Handling
+
+Error responses follow the JSON:API error format:
+
+```json
+{
+  "errors": [
+    {
+      "status": "422",
+      "code": "invalid",
+      "title": "Validation Error",
+      "detail": "Password must be at least 8 characters",
+      "source": {
+        "pointer": "/data/attributes/password"
+      }
+    }
+  ]
+}
+```
+
+### Common Error Codes
+
+<ResponseField name="400" type="Bad Request">
+  Invalid request format or malformed JSON
+</ResponseField>
+
+<ResponseField name="401" type="Unauthorized">
+  Missing or invalid authentication token
+</ResponseField>
+
+<ResponseField name="403" type="Forbidden">
+  Valid authentication but insufficient permissions
+</ResponseField>
+
+<ResponseField name="404" type="Not Found">
+  Resource not found
+</ResponseField>
+
+<ResponseField name="422" type="Unprocessable Entity">
+  Validation errors or business logic failures
+</ResponseField>
+
+<ResponseField name="500" type="Internal Server Error">
+  Unexpected server error
+</ResponseField>
+
+## Interactive API Documentation
+
+Explore the API interactively using Swagger UI:
+
+```
+http://localhost:4000/api/json/swaggerui
+```
+
+The Swagger UI provides:
+
+- Complete OpenAPI specification
+- Interactive request/response testing
+- Schema documentation
+- Example values
+- Try-it-out functionality
+
+<Note>
+The OpenAPI specification is automatically generated from the Ash resources and is available at `/api/json/open_api`.
+</Note>
+
+## Rate Limiting
+
+<Warning>
+Rate limiting may be configured in production environments. Check response headers for rate limit information.
+</Warning>
+
+## API Versioning
+
+The current API is version 1.0. Future versions will be communicated through:
+
+- URL versioning (if breaking changes occur)
+- API documentation updates
+- Deprecation notices in response headers
+
+## Getting Started
+
+Here's a quick example of registering and authenticating:
+
+```bash
+# 1. Register a new user
+curl -X POST http://localhost:4000/api/json/users \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Accept: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "user",
+      "attributes": {
+        "email": "user@example.com",
+        "password": "securepass123",
+        "password_confirmation": "securepass123"
+      }
+    }
+  }'
+
+# 2. Extract the token from the response
+# Response includes: {"data": {..., "meta": {"token": "eyJhbG..."}}}
+
+# 3. Use the token for authenticated requests
+curl http://localhost:4000/api/json/users/me \
+  -H "Authorization: Bearer eyJhbG..." \
+  -H "Accept: application/vnd.api+json"
+```
+
+## Support
+
+For issues or questions:
+
+- Check the [Authentication](/api/authentication) documentation
+- Review the [Users](/api/users) endpoint reference
+- Explore the [Swagger UI](http://localhost:4000/api/json/swaggerui)
