@@ -1,0 +1,84 @@
+{
+  "projectType": "api-service",
+  "projectName": "Ash Coffee",
+  "projectDescription": "Phoenix-based API service with Ash Framework for authentication and JSON API endpoints",
+  "theme": "sequoia",
+  "primaryColor": "#fb8939",
+  "lightColor": "#b975d3",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": ["introduction", "quickstart"]
+          },
+          {
+            "group": "Authentication",
+            "pages": [
+              "authentication/overview",
+              "authentication/password-auth",
+              "authentication/magic-link",
+              "authentication/token-management"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/setup",
+              "guides/configuration",
+              "guides/email-sending"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/overview",
+              "api/authentication",
+              "api/users"
+            ]
+          },
+          {
+            "group": "Resources",
+            "pages": [
+              "api/resources/user",
+              "api/resources/token"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Ash Framework integration for resource management",
+    "AshAuthentication with password and magic link strategies",
+    "JSON API endpoints with OpenAPI/Swagger documentation",
+    "Email confirmation and password reset workflows",
+    "Token-based authentication with JWT",
+    "PostgreSQL database with Ecto migrations"
+  ],
+  "publicApiSurface": [
+    "POST /api/json/users - Register user",
+    "POST /auth/sign_in - Sign in with password",
+    "GET /api/json/open_api - OpenAPI specification",
+    "GET /api/json/swaggerui - Swagger UI",
+    "POST /auth/reset - Request password reset",
+    "POST /auth/register - Register new user",
+    "GET /auth/confirm - Confirm email",
+    "User.register_with_password",
+    "User.sign_in_with_password",
+    "User.sign_in_with_token",
+    "User.request_password_reset_token",
+    "User.reset_password_with_token",
+    "User.change_password",
+    "Accounts.Token resource",
+    "Accounts.User resource"
+  ]
+}
