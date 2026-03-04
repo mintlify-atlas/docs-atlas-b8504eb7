@@ -108,110 +108,82 @@ You should see the Ash Coffee welcome page.
 
 </Steps>
 
-## Making Your First API Calls
+## Using the Application
 
-Ash Coffee provides a JSON:API-compliant REST API at `/api/json` with authentication powered by Ash Authentication.
+Ash Coffee is a Phoenix LiveView application with browser-based authentication.
 
-### Register a New User
+### Register via Browser
 
-Create your first user account:
+Navigate to the registration page:
 
-```bash
-curl -X POST http://localhost:4000/api/json/users/register \
-  -H "Content-Type: application/vnd.api+json" \
-  -H "Accept: application/vnd.api+json" \
-  -d '{
-    "data": {
-      "type": "users",
-      "attributes": {
-        "email": "user@example.com",
-        "password": "SecurePass123",
-        "password_confirmation": "SecurePass123"
-      }
-    }
-  }'
 ```
+http://localhost:4000/register
+```
+
+Fill in the registration form:
+- **Email**: your@email.com
+- **Password**: minimum 8 characters
+- **Password Confirmation**: must match password
 
 <Note>
-  The `register_with_password` action (defined in `lib/ash_coffee/accounts/user.ex:140`) requires:
-  - Email (case-insensitive string)
-  - Password (minimum 8 characters)
-  - Password confirmation (must match password)
+After registration, you'll receive a confirmation email. Check the mailbox preview at `http://localhost:4000/dev/mailbox` in development.
 </Note>
 
-Successful response:
+### Register Programmatically
 
-```json
-{
-  "data": {
-    "type": "users",
-    "id": "abc123-def456-...",
-    "attributes": {
-      "email": "user@example.com",
-      "confirmed_at": null
-    },
-    "meta": {
-      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-    }
-  }
-}
+You can also create users using Ash actions in IEx:
+
+```elixir
+# Start IEx
+iex -S mix phx.server
+
+# Register a user
+{:ok, user} = AshCoffee.Accounts.User
+  |> Ash.Changeset.for_create(:register_with_password, %{
+    email: "user@example.com",
+    password: "SecurePass123",
+    password_confirmation: "SecurePass123"
+  })
+  |> Ash.create()
+
+# Get the JWT token
+token = user.__metadata__.token
 ```
 
-The response includes a JWT token in the `meta.token` field for immediate authentication.
+The `register_with_password` action (defined in `lib/ash_coffee/accounts/user.ex:140`) requires:
+- Email (case-insensitive string)
+- Password (minimum 8 characters)
+- Password confirmation (must match password)
 
-### Sign In
+### Sign In via Browser
 
-Authenticate with email and password:
+Navigate to the sign-in page:
 
-```bash
-curl -X POST http://localhost:4000/api/json/users/sign_in \
-  -H "Content-Type: application/vnd.api+json" \
-  -H "Accept: application/vnd.api+json" \
-  -d '{
-    "data": {
-      "type": "users",
-      "attributes": {
-        "email": "user@example.com",
-        "password": "SecurePass123"
-      }
-    }
-  }'
+```
+http://localhost:4000/sign-in
 ```
 
-Successful response:
+Enter your email and password to authenticate.
 
-```json
-{
-  "data": {
-    "type": "users",
-    "id": "abc123-def456-...",
-    "attributes": {
-      "email": "user@example.com"
-    },
-    "meta": {
-      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-    }
-  }
-}
+### Sign In Programmatically
+
+```elixir
+# In IEx
+{:ok, user} = AshCoffee.Accounts.User
+  |> Ash.Query.for_read(:sign_in_with_password, %{
+    email: "user@example.com",
+    password: "SecurePass123"
+  })
+  |> Ash.read_one()
+
+# Access the JWT token
+token = user.__metadata__.token
+# => "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 ```
 
-<Warning>
-  Store the JWT token securely. You'll need it for authenticated requests.
-</Warning>
-
-### Make Authenticated Requests
-
-Use the JWT token in the `Authorization` header:
-
-```bash
-curl -X GET http://localhost:4000/api/json/users/me \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." \
-  -H "Accept: application/vnd.api+json"
-```
-
-The API pipeline (configured in `lib/ash_coffee_web/router.ex:18-22`) automatically:
-1. Loads the token from the `Authorization` header via `:load_from_bearer`
-2. Sets the authenticated user as the actor via `:set_actor`
+<Info>
+The token can be used in custom API controllers if you build them using the `:api` pipeline, which loads tokens from the `Authorization: Bearer <token>` header.
+</Info>
 
 ## Authentication Features
 
@@ -230,20 +202,30 @@ Ash Coffee includes several authentication features out of the box:
   <Card title="Remember Me" icon="clock">
     Long-lived sessions with remember me tokens
   </Card>
+  <Card title="Magic Link" icon="wand-magic-sparkles">
+    Passwordless authentication via email links
+  </Card>
+  <Card title="Token Revocation" icon="ban">
+    Automatic token revocation on password change
+  </Card>
 </CardGroup>
 
-### Request Password Reset
+### Request Password Reset (Browser)
 
-```bash
-curl -X POST http://localhost:4000/api/json/users/request_password_reset \
-  -H "Content-Type: application/vnd.api+json" \
-  -d '{
-    "data": {
-      "attributes": {
-        "email": "user@example.com"
-      }
-    }
-  }'
+Navigate to:
+```
+http://localhost:4000/reset
+```
+
+Enter your email address to receive a reset link.
+
+### Request Password Reset (Programmatic)
+
+```elixir
+# In IEx
+:ok = AshCoffee.Accounts.User.request_password_reset_token(%{
+  email: "user@example.com"
+})
 ```
 
 The reset email will be sent to the configured mailer. In development, view emails at:
@@ -251,49 +233,35 @@ The reset email will be sent to the configured mailer. In development, view emai
 http://localhost:4000/dev/mailbox
 ```
 
-### Reset Password with Token
+## Router Configuration
 
-```bash
-curl -X POST http://localhost:4000/api/json/users/reset_password \
-  -H "Content-Type: application/vnd.api+json" \
-  -d '{
-    "data": {
-      "attributes": {
-        "reset_token": "<token-from-email>",
-        "password": "NewSecurePass123",
-        "password_confirmation": "NewSecurePass123"
-      }
-    }
-  }'
-```
-
-## API Configuration
-
-The JSON:API is configured with these settings:
+The application has two main pipelines:
 
 <CodeGroup>
-```elixir config/config.exs
-config :mime,
-  extensions: %{"json" => "application/vnd.api+json"},
-  types: %{"application/vnd.api+json" => ["json"]}
-
-config :ash_json_api,
-  show_public_calculations_when_loaded?: false,
-  authorize_update_destroy_with_error?: true
+```elixir Browser Pipeline
+pipeline :browser do
+  plug :accepts, ["html"]
+  plug :fetch_session
+  plug :fetch_live_flash
+  plug :put_root_layout, html: {AshCoffeeWeb.Layouts, :root}
+  plug :protect_from_forgery
+  plug :put_secure_browser_headers
+  plug :load_from_session  # Loads user from session cookie
+end
 ```
 
-```elixir lib/ash_coffee_web/router.ex
-scope "/api/json" do
-  pipe_through [:api]
-
-  forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
-    path: "/api/json/open_api",
-    default_model_expand_depth: 4
-
-  forward "/", AshCoffeeWeb.AshJsonApiRouter
+```elixir API Pipeline
+pipeline :api do
+  plug :accepts, ["json"]
+  plug :load_from_bearer    # Loads user from Authorization header
+  plug :set_actor, :user    # Sets current user as actor
 end
 ```
 </CodeGroup>
+
+<Note>
+The `:api` pipeline is configured but the AshJsonApiRouter currently has no resources exposed (`domains: []`). To add REST API endpoints, you would need to configure AshJsonApi extensions on your resources.
+</Note>
 
 ## Next Steps
 

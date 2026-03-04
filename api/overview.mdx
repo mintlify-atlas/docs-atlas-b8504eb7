@@ -1,206 +1,169 @@
 ---
 title: API Overview
-description: Getting started with the Ash Coffee API
+description: Understanding Ash Coffee's architecture and programmatic access
 ---
 
-The Ash Coffee API is a RESTful JSON:API compliant interface built with Ash Framework and Phoenix, providing authentication and user management capabilities.
+Ash Coffee is a **Phoenix LiveView application** with authentication powered by Ash Framework. While it includes browser-based authentication flows, you can also interact with the Ash resources programmatically.
 
-## Base URL
+## Architecture
 
-All API requests should be made to:
+The application provides two primary interfaces:
 
-```
-http://localhost:4000/api/json
-```
+### Browser Interface (Primary)
 
-In production, replace `localhost:4000` with your deployed domain.
+Authentication is handled through Phoenix LiveView and controllers at these routes:
 
-## Content Type
+- `/auth/*` - Authentication routes (sign in, sign out)
+- `/register` - User registration
+- `/reset` - Password reset
+- Email confirmation links
+- Magic link authentication
 
-The API follows the [JSON:API specification](https://jsonapi.org/). All requests and responses use the JSON:API media type:
+<Info>
+The browser interface uses HTML responses with LiveView for interactive authentication forms.
+</Info>
 
-```
-Content-Type: application/vnd.api+json
-Accept: application/vnd.api+json
-```
+### Programmatic Access
 
-## Authentication
+While there is no REST API exposed, you can interact with Ash resources directly in your Elixir code:
 
-The API uses bearer token authentication. After registering or signing in, include the JWT token in the `Authorization` header:
+```elixir
+# Create a user
+{:ok, user} = AshCoffee.Accounts.User.register_with_password(%{
+  email: "user@example.com",
+  password: "securepass123",
+  password_confirmation: "securepass123"
+})
 
-```bash
-Authorization: Bearer <your-jwt-token>
-```
-
-### Authentication Flow
-
-1. **Register** a new user account
-2. **Confirm** your email address (if confirmation is enabled)
-3. **Sign in** to receive a JWT token
-4. **Include the token** in subsequent API requests
-
-<Note>
-Tokens are managed by the `AshAuthentication` extension and stored in the database. All tokens are required for authentication requests.
-</Note>
-
-## Token Management
-
-The API implements several token security features:
-
-- **Token Storage**: All tokens are stored in the database for tracking and revocation
-- **Token Revocation**: Tokens can be revoked individually or all at once
-- **Password Change**: Changing your password revokes all existing tokens
-- **Token Expiration**: Tokens have expiration times managed automatically
-
-## Request Format
-
-All POST and PATCH requests must include a JSON:API formatted body:
-
-```json
-{
-  "data": {
-    "type": "user",
-    "attributes": {
-      "email": "user@example.com",
-      "password": "securepassword123"
-    }
-  }
-}
+# Sign in
+{:ok, user} = AshCoffee.Accounts.User.sign_in_with_password(%{
+  email: "user@example.com",
+  password: "securepass123"
+})
 ```
 
-## Response Format
+## JSON:API Router (Not Configured)
 
-Successful responses return JSON:API formatted data:
+The application includes `AshCoffeeWeb.AshJsonApiRouter` at `/api/json`, but it currently has **no domains configured**:
 
-```json
-{
-  "data": {
-    "type": "user",
-    "id": "550e8400-e29b-41d4-a716-446655440000",
-    "attributes": {
-      "email": "user@example.com",
-      "confirmed_at": "2026-03-04T10:30:00.000000Z"
-    },
-    "meta": {
-      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-    }
-  }
-}
+```elixir lib/ash_coffee_web/ash_json_api_router.ex
+defmodule AshCoffeeWeb.AshJsonApiRouter do
+  use AshJsonApi.Router,
+    domains: [],  # No API endpoints exposed
+    open_api: "/open_api"
+end
 ```
 
-## Error Handling
+To expose JSON API endpoints, you would need to:
 
-Error responses follow the JSON:API error format:
-
-```json
-{
-  "errors": [
-    {
-      "status": "422",
-      "code": "invalid",
-      "title": "Validation Error",
-      "detail": "Password must be at least 8 characters",
-      "source": {
-        "pointer": "/data/attributes/password"
-      }
-    }
-  ]
-}
-```
-
-### Common Error Codes
-
-<ResponseField name="400" type="Bad Request">
-  Invalid request format or malformed JSON
-</ResponseField>
-
-<ResponseField name="401" type="Unauthorized">
-  Missing or invalid authentication token
-</ResponseField>
-
-<ResponseField name="403" type="Forbidden">
-  Valid authentication but insufficient permissions
-</ResponseField>
-
-<ResponseField name="404" type="Not Found">
-  Resource not found
-</ResponseField>
-
-<ResponseField name="422" type="Unprocessable Entity">
-  Validation errors or business logic failures
-</ResponseField>
-
-<ResponseField name="500" type="Internal Server Error">
-  Unexpected server error
-</ResponseField>
-
-## Interactive API Documentation
-
-Explore the API interactively using Swagger UI:
-
-```
-http://localhost:4000/api/json/swaggerui
-```
-
-The Swagger UI provides:
-
-- Complete OpenAPI specification
-- Interactive request/response testing
-- Schema documentation
-- Example values
-- Try-it-out functionality
-
-<Note>
-The OpenAPI specification is automatically generated from the Ash resources and is available at `/api/json/open_api`.
-</Note>
-
-## Rate Limiting
+1. Add `AshJsonApi` extension to your resources
+2. Configure the router with domains: `domains: [AshCoffee.Accounts]`
+3. Define which actions to expose via the API
 
 <Warning>
-Rate limiting may be configured in production environments. Check response headers for rate limit information.
+Currently, the Swagger UI at `/api/json/swaggerui` will show an empty API because no resources are exposed.
 </Warning>
 
-## API Versioning
+## Authentication Routes
 
-The current API is version 1.0. Future versions will be communicated through:
+The actual authentication routes are provided by `AshAuthentication.Phoenix.Router`:
 
-- URL versioning (if breaking changes occur)
-- API documentation updates
-- Deprecation notices in response headers
+| Route | Purpose |
+|-------|---------|
+| `GET /sign-in` | Sign in page |
+| `POST /auth/user/password/sign_in` | Password authentication |
+| `GET /register` | Registration page |
+| `POST /auth/user/password/register` | User registration |
+| `GET /reset` | Password reset request page |
+| `POST /auth/user/password/reset_request` | Request password reset |
+| `GET /auth/user/password/reset` | Password reset form |
+| `PATCH /auth/user/password/reset` | Reset password with token |
+| `GET /auth/user/confirm` | Email confirmation |
+| `GET /auth/user/magic_link` | Magic link authentication |
+| `GET /auth/sign_out` | Sign out |
 
-## Getting Started
+<Note>
+These routes return HTML responses, not JSON. They are designed for browser-based authentication flows.
+</Note>
 
-Here's a quick example of registering and authenticating:
+## Developer Tools
 
-```bash
-# 1. Register a new user
-curl -X POST http://localhost:4000/api/json/users \
-  -H "Content-Type: application/vnd.api+json" \
-  -H "Accept: application/vnd.api+json" \
-  -d '{
-    "data": {
-      "type": "user",
-      "attributes": {
-        "email": "user@example.com",
-        "password": "securepass123",
-        "password_confirmation": "securepass123"
-      }
-    }
-  }'
+While the server is running in development mode:
 
-# 2. Extract the token from the response
-# Response includes: {"data": {..., "meta": {"token": "eyJhbG..."}}}
+| Tool | URL | Purpose |
+|------|-----|---------|
+| LiveDashboard | `http://localhost:4000/dev/dashboard` | Monitor app performance |
+| Mailbox Preview | `http://localhost:4000/dev/mailbox` | View sent emails |
+| Swagger UI | `http://localhost:4000/api/json/swaggerui` | API documentation (empty) |
 
-# 3. Use the token for authenticated requests
-curl http://localhost:4000/api/json/users/me \
-  -H "Authorization: Bearer eyJhbG..." \
-  -H "Accept: application/vnd.api+json"
+## Using Ash Actions Directly
+
+The recommended way to interact with Ash Coffee programmatically is through the Ash actions:
+
+### User Registration
+
+```elixir
+alias AshCoffee.Accounts.User
+
+# Register a new user
+{:ok, user} = User
+  |> Ash.Changeset.for_create(:register_with_password, %{
+    email: "user@example.com",
+    password: "securepass123",
+    password_confirmation: "securepass123"
+  })
+  |> Ash.create()
+
+# Access the generated token
+token = user.__metadata__.token
 ```
 
-## Support
+### User Authentication
 
-For issues or questions:
+```elixir
+# Sign in with email and password
+{:ok, user} = User
+  |> Ash.Query.for_read(:sign_in_with_password, %{
+    email: "user@example.com",
+    password: "securepass123"
+  })
+  |> Ash.read_one()
 
-- Check the [Authentication](/api/authentication) documentation
-- Review the [Users](/api/users) endpoint reference
-- Explore the [Swagger UI](http://localhost:4000/api/json/swaggerui)
+# Get the JWT token
+token = user.__metadata__.token
+```
+
+### Password Reset
+
+```elixir
+# Request password reset
+:ok = User.request_password_reset_token(%{
+  email: "user@example.com"
+})
+
+# Reset password with token
+{:ok, user} = User
+  |> Ash.Changeset.for_update(:reset_password_with_token, %{
+    reset_token: "token-from-email",
+    password: "newsecurepass123",
+    password_confirmation: "newsecurepass123"
+  })
+  |> Ash.update()
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Authentication Guide" icon="lock" href="/authentication/overview">
+    Learn about authentication strategies and workflows
+  </Card>
+  <Card title="User Resource" icon="user" href="/api/resources/user">
+    Explore the User resource schema and actions
+  </Card>
+  <Card title="Setup Guide" icon="rocket" href="/guides/setup">
+    Set up your development environment
+  </Card>
+  <Card title="Configuration" icon="gear" href="/guides/configuration">
+    Configure authentication and email settings
+  </Card>
+</CardGroup>
